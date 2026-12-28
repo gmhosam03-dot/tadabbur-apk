@@ -83,8 +83,10 @@ import com.example.domain.ArabicNormalizer
 import com.example.domain.PrayerTimeCalculator
 import com.example.ui.components.GoldIconMedallion
 import com.example.ui.components.IslamicEightPointStar
+import com.example.ui.components.LivePrayerCountdownText
 import com.example.ui.components.OrnateGoldCornerOverlay
 import com.example.ui.components.OrnamentalDivider
+import kotlinx.coroutines.flow.StateFlow
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.ChampagneMuted
 import com.example.ui.theme.CreamGoldText
@@ -116,7 +118,7 @@ fun HomeScreen(
     dailyDua: DuaItem,
     hijriInfo: HijriDateInfo,
     prayerSchedule: PrayerSchedule,
-    nowMillis: Long,
+    nowMillisFlow: StateFlow<Long>,
     salawatTodayCount: Int,
     tasbeehTodayCount: Int,
     khatmaCompletedCount: Int,
@@ -270,7 +272,6 @@ fun HomeScreen(
             // Next Prayer Countdown Card (Ornate Hero)
             item {
                 val next = prayerSchedule.nextPrayer
-                val remaining = (next.timeMillis - nowMillis).coerceAtLeast(0L)
                 val tz = remember(prefs.timeZoneId) { TimeZone.getTimeZone(prefs.timeZoneId) }
 
                 Card(
@@ -356,8 +357,9 @@ fun HomeScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = GoldBright
                                     )
-                                    Text(
-                                        text = PrayerTimeCalculator.formatCountdownAr(remaining),
+                                    LivePrayerCountdownText(
+                                        targetTimeMillis = next.timeMillis,
+                                        nowMillisFlow = nowMillisFlow,
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.Bold,
                                         color = CreamGoldText

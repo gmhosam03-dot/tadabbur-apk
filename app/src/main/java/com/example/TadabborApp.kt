@@ -10,25 +10,35 @@ import com.example.data.repository.QuranRepository
 import com.example.notifications.NotificationScheduler
 
 class AppContainer(context: Context) {
-    val database: TadabborDatabase = Room.databaseBuilder(
-        context.applicationContext,
-        TadabborDatabase::class.java,
-        "tadabbor_db"
-    ).fallbackToDestructiveMigration(dropAllTables = true).build()
+    private val appContext = context.applicationContext
 
-    val preferencesRepository = UserPreferencesRepository(context.applicationContext)
+    val database: TadabborDatabase by lazy {
+        Room.databaseBuilder(
+            appContext,
+            TadabborDatabase::class.java,
+            "tadabbor_db"
+        ).fallbackToDestructiveMigration(dropAllTables = true).build()
+    }
 
-    val quranRepository = QuranRepository(
-        context = context.applicationContext,
-        favoriteAyahDao = database.favoriteAyahDao(),
-        ayahNoteDao = database.ayahNoteDao(),
-        azkarProgressDao = database.azkarProgressDao(),
-        dailyCounterDao = database.dailyCounterDao(),
-        khatmaDao = database.khatmaDao(),
-        ramadanFastDao = database.ramadanFastDao()
-    )
+    val preferencesRepository: UserPreferencesRepository by lazy {
+        UserPreferencesRepository(appContext)
+    }
 
-    val audioPlayer = QuranAudioPlayer()
+    val quranRepository: QuranRepository by lazy {
+        QuranRepository(
+            context = appContext,
+            favoriteAyahDao = database.favoriteAyahDao(),
+            ayahNoteDao = database.ayahNoteDao(),
+            azkarProgressDao = database.azkarProgressDao(),
+            dailyCounterDao = database.dailyCounterDao(),
+            khatmaDao = database.khatmaDao(),
+            ramadanFastDao = database.ramadanFastDao()
+        )
+    }
+
+    val audioPlayer: QuranAudioPlayer by lazy {
+        QuranAudioPlayer()
+    }
 }
 
 class TadabborApp : Application() {
@@ -37,7 +47,8 @@ class TadabborApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        NotificationScheduler.ensureChannels(this)
         container = AppContainer(this)
+        // Ensure notification channels off the critical first-frame path
+        Thread { NotificationScheduler.ensureChannels(this) }.start()
     }
 }

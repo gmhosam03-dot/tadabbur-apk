@@ -17,12 +17,14 @@ import com.example.data.model.DuaItem
 import com.example.data.model.HadithItem
 import com.example.data.model.HijriDateInfo
 import com.example.data.model.JuzInfo
+import com.example.data.model.MushafPageData
 import com.example.data.model.MushafPageInfo
 import com.example.data.model.PrayerSchedule
 import com.example.data.model.QuranSearchResult
 import com.example.data.model.Reciter
 import com.example.data.model.SurahMeta
 import com.example.data.model.ZekrCategory
+import com.example.data.staticdata.CitiesData
 import com.example.data.staticdata.DuasData
 import com.example.domain.HapticsHelper
 import com.example.domain.PrayerTimeCalculator
@@ -36,7 +38,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -48,9 +53,9 @@ import java.util.TimeZone
 class TadabborViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as TadabborApp
     private val container = app.container
-    private val repo = container.quranRepository
-    private val prefsRepo = container.preferencesRepository
-    val audioPlayer = container.audioPlayer
+    private val repo get() = container.quranRepository
+    private val prefsRepo get() = container.preferencesRepository
+    val audioPlayer get() = container.audioPlayer
 
     val preferences: StateFlow<AppPreferencesState> = prefsRepo.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppPreferencesState())
@@ -110,17 +115,14 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
     private val _riyadHadiths = MutableStateFlow<List<HadithItem>>(emptyList())
     val riyadHadiths: StateFlow<List<HadithItem>> = _riyadHadiths.asStateFlow()
 
-    private val _activeSurahMeta = MutableStateFlow<SurahMeta?>(null)
-    val activeSurahMeta: StateFlow<SurahMeta?> = _activeSurahMeta.asStateFlow()
+    private val _activeMushafPage = MutableStateFlow(1)
+    val activeMushafPage: StateFlow<Int> = _activeMushafPage.asStateFlow()
 
-    private val _activeSurahAyahs = MutableStateFlow<List<AyahItem>>(emptyList())
-    val activeSurahAyahs: StateFlow<List<AyahItem>> = _activeSurahAyahs.asStateFlow()
+    private val _highlightedAyahKey = MutableStateFlow<Pair<Int, Int>?>(null)
+    val highlightedAyahKey: StateFlow<Pair<Int, Int>?> = _highlightedAyahKey.asStateFlow()
 
-    private val _isLoadingSurah = MutableStateFlow(false)
-    val isLoadingSurah: StateFlow<Boolean> = _isLoadingSurah.asStateFlow()
-
-    private val _scrollTargetAyah = MutableStateFlow<Int?>(null)
-    val scrollTargetAyah: StateFlow<Int?> = _scrollTargetAyah.asStateFlow()
+    private val _isLoadingReader = MutableStateFlow(false)
+    val isLoadingReader: StateFlow<Boolean> = _isLoadingReader.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -131,76 +133,106 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
     private val _isSearching = MutableStateFlow(false)
     val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
 
-    private val _nowMillis = MutableStateFlow(System.currentTimeMillis())
-    val nowMillis: StateFlow<Long> = _nowMillis.asStateFlow()
+    // Cold 1-second clock ticker that ONLY runs while a LivePrayerCountdownText is visible on screen.
+    val nowMillis: StateFlow<Long> = flow {
+        while (true) {
+            emit(System.currentTimeMillis())
+            delay(1000L)
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000L), System.currentTimeMillis())
 
-    val hijriInfo: StateFlow<HijriDateInfo> = combine(preferences, _nowMillis) { p, now ->
-        PrayerTimeCalculator.getHijriDateInfo(now, TimeZone.getTimeZone(p.timeZoneId))
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.Eagerly,
-        PrayerTimeCalculator.getHijriDateInfo()
-    )
+    // Lightweight minute-granularity ticker so prayer/hijri trigonometry runs at most once per minute
+    // (or immediately when location/method changes), without waking every second.
+    private val minuteBucket = flow {
+        while (true) {
+            emit(System.currentTimeMillis() / 60_000L)
+            delay(30_000L)
+        }
+    }.distinctUntilChanged()
+
+    private val locationKeyFlow = preferences
+        .map { Triple(it.latitude, it.longitude, it.calculationMethod to it.timeZoneId) }
+        .distinctUntilChanged()
+
+    val hijriInfo: StateFlow<HijriDateInfo> = combine(
+        preferences.map { it.timeZoneId }.distinctUntilChanged(),
+        minuteBucket.map { it / 60L }.distinctUntilChanged()
+    ) { tzId, _ ->
+        PrayerTimeCalculator.getHijriDateInfo(System.currentTimeMillis(), TimeZone.getTimeZone(tzId))
+    }.flowOn(Dispatchers.Default)
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            PrayerTimeCalculator.getHijriDateInfo(timeZone = TimeZone.getTimeZone("Africa/Cairo"))
+        )
 
     val ramadanFastedDays: StateFlow<Set<Int>> = hijriInfo
         .map { it.year }
+        .distinctUntilChanged()
         .flatMapLatest { year -> repo.observeRamadanFasts(year) }
         .map { list -> list.filter { it.fasted }.map { it.ramadanDay }.toSet() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
-    val prayerSchedule: StateFlow<PrayerSchedule> = combine(preferences, _nowMillis) { p, now ->
+    val prayerSchedule: StateFlow<PrayerSchedule> = combine(locationKeyFlow, minuteBucket) { loc, _ ->
+        val (lat, lng, methodAndTz) = loc
+        val (method, tzId) = methodAndTz
         PrayerTimeCalculator.calculateSchedule(
-            latitude = p.latitude,
-            longitude = p.longitude,
-            method = p.calculationMethod,
-            timeZone = TimeZone.getTimeZone(p.timeZoneId),
-            nowMillis = now
+            latitude = lat,
+            longitude = lng,
+            method = method,
+            timeZone = TimeZone.getTimeZone(tzId),
+            nowMillis = System.currentTimeMillis()
         )
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.Eagerly,
-        PrayerTimeCalculator.calculateSchedule(
-            latitude = 30.0444,
-            longitude = 31.2357,
-            method = CalculationMethod.EGYPT,
-            timeZone = TimeZone.getTimeZone("Africa/Cairo")
+    }.flowOn(Dispatchers.Default)
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            PrayerTimeCalculator.calculateSchedule(
+                latitude = 30.0444,
+                longitude = 31.2357,
+                method = CalculationMethod.EGYPT,
+                timeZone = TimeZone.getTimeZone("Africa/Cairo")
+            )
         )
-    )
 
     private var searchJob: Job? = null
 
     init {
-        viewModelScope.launch {
+        // Priority 1: Load only the tiny Daily Ayah (1 surah JSON) + Surah metadata immediately
+        viewModelScope.launch(Dispatchers.IO) {
             _surahs.value = repo.getAllSurahs()
+            _dailyAyah.value = repo.getDailyAyah()
+        }
+
+        // Priority 2: Load Daily Hadith & Mushaf divisions asynchronously in background
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(120L)
+            _dailyHadith.value = repo.getDailyHadith()
             val (jList, pList) = repo.getDivisions()
             _juzList.value = jList
             _pageList.value = pList
-            _dailyAyah.value = repo.getDailyAyah()
-            _dailyHadith.value = repo.getDailyHadith()
+        }
+
+        // Priority 3: Deferred alarm scheduling off the critical first-frame path
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(800L)
+            rescheduleAllAlarms()
         }
 
         // Sync audio repeat preference
         viewModelScope.launch {
-            preferences.collect { p ->
-                audioPlayer.setRepeatTarget(p.audioRepeatCount)
+            preferences.map { it.audioRepeatCount }.distinctUntilChanged().collect { repeat ->
+                audioPlayer.setRepeatTarget(repeat)
             }
         }
 
-        // Live 1-second clock ticker for accurate prayer countdown
-        viewModelScope.launch {
-            while (true) {
-                delay(1000L)
-                _nowMillis.value = System.currentTimeMillis()
-            }
-        }
-
-        // Auto-advance ayah-by-ayah recitation
+        // Auto-advance ayah-by-ayah recitation seamlessly across the surah
         audioPlayer.setOnTrackCompletedListener { surahId, completedAyahNum ->
-            val currentList = _activeSurahAyahs.value
-            val currentMeta = _activeSurahMeta.value
-            if (currentMeta?.id == surahId) {
-                val next = currentList.firstOrNull { it.numberInSurah == completedAyahNum + 1 }
+            viewModelScope.launch {
+                val ayahs = repo.getSurahAyahs(surahId)
+                val next = ayahs.firstOrNull { it.numberInSurah == completedAyahNum + 1 }
                 if (next != null) {
+                    _activeMushafPage.value = next.page.coerceIn(1, 604)
                     audioPlayer.playAyah(
                         surahId = surahId,
                         ayahNumber = next.numberInSurah,
@@ -213,8 +245,20 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun ensureDivisionsLoaded() {
+        if (_surahs.value.isNotEmpty() && _juzList.value.isNotEmpty() && _pageList.value.isNotEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            if (_surahs.value.isEmpty()) _surahs.value = repo.getAllSurahs()
+            if (_juzList.value.isEmpty() || _pageList.value.isEmpty()) {
+                val (jList, pList) = repo.getDivisions()
+                _juzList.value = jList
+                _pageList.value = pList
+            }
+        }
+    }
+
     fun loadLearningData() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             if (_nawawiHadiths.value.isEmpty()) _nawawiHadiths.value = repo.getNawawiHadiths()
             if (_riyadHadiths.value.isEmpty()) _riyadHadiths.value = repo.getRiyadHadiths()
         }
@@ -222,17 +266,40 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
 
     fun openSurah(surahId: Int, targetAyahNumber: Int = 1) {
         viewModelScope.launch {
-            _isLoadingSurah.value = true
-            val all = if (_surahs.value.isNotEmpty()) _surahs.value else repo.getAllSurahs().also { _surahs.value = it }
-            _activeSurahMeta.value = all.firstOrNull { it.id == surahId }
-            _activeSurahAyahs.value = repo.getSurahAyahs(surahId)
-            _scrollTargetAyah.value = targetAyahNumber.takeIf { it > 1 }
-            _isLoadingSurah.value = false
+            _isLoadingReader.value = true
+            _highlightedAyahKey.value = if (targetAyahNumber > 1) surahId to targetAyahNumber else null
+            ensureDivisionsLoaded()
+            val page = repo.getPageForAyah(surahId, targetAyahNumber)
+            _activeMushafPage.value = page
+            _isLoadingReader.value = false
+            // Warm neighbors quietly in background after showing the page
+            onMushafPageChanged(page)
         }
     }
 
-    fun consumeScrollTarget() {
-        _scrollTargetAyah.value = null
+    fun openMushafPage(pageNumber: Int) {
+        val safePage = pageNumber.coerceIn(1, 604)
+        _highlightedAyahKey.value = null
+        _activeMushafPage.value = safePage
+        _isLoadingReader.value = false
+        onMushafPageChanged(safePage)
+    }
+
+    fun onMushafPageChanged(pageNumber: Int) {
+        val safePage = pageNumber.coerceIn(1, 604)
+        _activeMushafPage.value = safePage
+        // Prefetch immediate neighbors silently in background for silky swiping
+        viewModelScope.launch(Dispatchers.IO) {
+            if (safePage < 604) repo.getMushafPage(safePage + 1)
+            if (safePage > 1) repo.getMushafPage(safePage - 1)
+        }
+    }
+
+    suspend fun loadMushafPage(pageNumber: Int): MushafPageData =
+        repo.getMushafPage(pageNumber)
+
+    fun clearHighlightedAyah() {
+        _highlightedAyahKey.value = null
     }
 
     suspend fun loadIbnKathir(surahId: Int, ayahNumber: Int): Result<String> =
@@ -292,6 +359,20 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
             surahId = surahId,
             ayahNumber = ayah.numberInSurah,
             globalNumber = ayah.globalNumber,
+            reciter = preferences.value.selectedReciter,
+            repeatTarget = preferences.value.audioRepeatCount
+        )
+    }
+
+    fun playOrToggleCurrentAudio() {
+        val st = audioState.value
+        val sId = st.currentSurahId ?: return
+        val gNum = st.currentGlobalNumber ?: return
+        val aNum = st.currentAyahNumber ?: 1
+        audioPlayer.playAyah(
+            surahId = sId,
+            ayahNumber = aNum,
+            globalNumber = gNum,
             reciter = preferences.value.selectedReciter,
             repeatTarget = preferences.value.audioRepeatCount
         )
@@ -406,7 +487,9 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
     fun setSalawatInterval(minutes: Int) {
         viewModelScope.launch {
             prefsRepo.setSalawatInterval(minutes)
-            NotificationScheduler.scheduleSalawat(app, minutes)
+            withContext(Dispatchers.IO) {
+                NotificationScheduler.scheduleSalawat(app, minutes)
+            }
         }
     }
 
@@ -431,14 +514,16 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             prefsRepo.setPrayerNotifications(enabled)
             val p = preferences.value
-            NotificationScheduler.scheduleNextPrayerAlarms(
-                context = app,
-                enabled = enabled,
-                latitude = p.latitude,
-                longitude = p.longitude,
-                method = p.calculationMethod,
-                timeZoneId = p.timeZoneId
-            )
+            withContext(Dispatchers.IO) {
+                NotificationScheduler.scheduleNextPrayerAlarms(
+                    context = app,
+                    enabled = enabled,
+                    latitude = p.latitude,
+                    longitude = p.longitude,
+                    method = p.calculationMethod,
+                    timeZoneId = p.timeZoneId
+                )
+            }
         }
     }
 
@@ -446,14 +531,16 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             prefsRepo.setCalculationMethod(method)
             val p = preferences.value
-            NotificationScheduler.scheduleNextPrayerAlarms(
-                context = app,
-                enabled = p.prayerNotificationsEnabled,
-                latitude = p.latitude,
-                longitude = p.longitude,
-                method = method,
-                timeZoneId = p.timeZoneId
-            )
+            withContext(Dispatchers.IO) {
+                NotificationScheduler.scheduleNextPrayerAlarms(
+                    context = app,
+                    enabled = p.prayerNotificationsEnabled,
+                    latitude = p.latitude,
+                    longitude = p.longitude,
+                    method = method,
+                    timeZoneId = p.timeZoneId
+                )
+            }
         }
     }
 
@@ -467,43 +554,75 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
                 timeZoneId = city.timeZoneId,
                 method = city.defaultMethod
             )
-            NotificationScheduler.scheduleNextPrayerAlarms(
-                context = app,
-                enabled = preferences.value.prayerNotificationsEnabled,
-                latitude = city.latitude,
-                longitude = city.longitude,
-                method = city.defaultMethod,
-                timeZoneId = city.timeZoneId
-            )
+            withContext(Dispatchers.IO) {
+                NotificationScheduler.scheduleNextPrayerAlarms(
+                    context = app,
+                    enabled = preferences.value.prayerNotificationsEnabled,
+                    latitude = city.latitude,
+                    longitude = city.longitude,
+                    method = city.defaultMethod,
+                    timeZoneId = city.timeZoneId
+                )
+            }
         }
     }
 
-    fun applyGpsCoordinates(latitude: Double, longitude: Double) {
+    fun applyGpsCoordinates(
+        latitude: Double,
+        longitude: Double,
+        onDetected: (String) -> Unit = {}
+    ) {
         viewModelScope.launch {
-            val (cityName, countryName) = withContext(Dispatchers.IO) {
-                try {
-                    val geocoder = Geocoder(app, Locale("ar"))
-                    @Suppress("DEPRECATION")
-                    val results = geocoder.getFromLocation(latitude, longitude, 1)
-                    val addr = results?.firstOrNull()
-                    val city = addr?.locality ?: addr?.subAdminArea ?: addr?.adminArea ?: "موقعك الحالي"
-                    val country = addr?.countryName ?: ""
-                    city to country
-                } catch (_: Exception) {
-                    "موقعك الحالي" to ""
+            val nearest = CitiesData.findNearest(latitude, longitude, maxDistanceKm = 300.0)
+            if (nearest != null) {
+                prefsRepo.setLocation(
+                    latitude = nearest.latitude,
+                    longitude = nearest.longitude,
+                    cityNameAr = nearest.nameAr,
+                    countryNameAr = nearest.countryAr,
+                    timeZoneId = nearest.timeZoneId,
+                    method = nearest.defaultMethod
+                )
+                withContext(Dispatchers.IO) {
+                    NotificationScheduler.scheduleNextPrayerAlarms(
+                        context = app,
+                        enabled = preferences.value.prayerNotificationsEnabled,
+                        latitude = nearest.latitude,
+                        longitude = nearest.longitude,
+                        method = nearest.defaultMethod,
+                        timeZoneId = nearest.timeZoneId
+                    )
                 }
+                onDetected("تم تحديد أقرب موقع تلقائيًا: ${nearest.nameAr}، ${nearest.countryAr}")
+            } else {
+                val (cityName, countryName) = withContext(Dispatchers.IO) {
+                    try {
+                        val geocoder = Geocoder(app, Locale.forLanguageTag("ar"))
+                        @Suppress("DEPRECATION")
+                        val results = geocoder.getFromLocation(latitude, longitude, 1)
+                        val addr = results?.firstOrNull()
+                        val city = addr?.locality ?: addr?.subAdminArea ?: addr?.adminArea ?: "موقعك الحالي"
+                        val country = addr?.countryName ?: ""
+                        city to country
+                    } catch (_: Exception) {
+                        "موقعك الحالي" to ""
+                    }
+                }
+                val tzId = TimeZone.getDefault().id
+                val method = CalculationMethod.MWL
+                prefsRepo.setLocation(latitude, longitude, cityName, countryName, tzId, method)
+                withContext(Dispatchers.IO) {
+                    NotificationScheduler.scheduleNextPrayerAlarms(
+                        context = app,
+                        enabled = preferences.value.prayerNotificationsEnabled,
+                        latitude = latitude,
+                        longitude = longitude,
+                        method = method,
+                        timeZoneId = tzId
+                    )
+                }
+                onDetected("تم تحديث موقعك: $cityName")
             }
-            val tzId = TimeZone.getDefault().id
-            val method = preferences.value.calculationMethod
-            prefsRepo.setLocation(latitude, longitude, cityName, countryName, tzId, method)
-            NotificationScheduler.scheduleNextPrayerAlarms(
-                context = app,
-                enabled = preferences.value.prayerNotificationsEnabled,
-                latitude = latitude,
-                longitude = longitude,
-                method = method,
-                timeZoneId = tzId
-            )
         }
     }
 

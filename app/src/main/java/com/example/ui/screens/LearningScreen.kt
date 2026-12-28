@@ -39,8 +39,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -73,17 +77,50 @@ fun LearningScreen(
         listOf("الكل") + riyadHadiths.map { it.chapter }.distinct()
     }
 
-    val filteredNawawi = remember(nawawiHadiths, query) {
-        val norm = ArabicNormalizer.normalize(query)
-        if (norm.isEmpty()) nawawiHadiths
-        else nawawiHadiths.filter { ArabicNormalizer.normalize(it.text).contains(norm) }
+    // Pre-normalize hadith text once off the UI thread for instant searching across 1,896 items
+    val nawawiIndex by produceState<List<Pair<HadithItem, String>>>(emptyList(), nawawiHadiths) {
+        value = withContext(Dispatchers.Default) {
+            nawawiHadiths.map { it to ArabicNormalizer.normalize(it.text) }
+        }
     }
 
-    val filteredRiyad = remember(riyadHadiths, query, selectedRiyadChapter) {
-        val norm = ArabicNormalizer.normalize(query)
-        riyadHadiths.filter {
-            (selectedRiyadChapter == "الكل" || it.chapter == selectedRiyadChapter) &&
-                (norm.isEmpty() || ArabicNormalizer.normalize(it.text).contains(norm))
+    val riyadIndex by produceState<List<Pair<HadithItem, String>>>(emptyList(), riyadHadiths) {
+        value = withContext(Dispatchers.Default) {
+            riyadHadiths.map { it to ArabicNormalizer.normalize(it.text) }
+        }
+    }
+
+    val filteredNawawi by produceState(initialValue = nawawiHadiths, nawawiIndex, nawawiHadiths, query) {
+        if (query.isBlank()) {
+            value = nawawiHadiths
+        } else {
+            delay(100L)
+            value = withContext(Dispatchers.Default) {
+                val norm = ArabicNormalizer.normalize(query)
+                if (norm.isEmpty()) nawawiHadiths
+                else {
+                    val idx = if (nawawiIndex.size == nawawiHadiths.size) nawawiIndex
+                    else nawawiHadiths.map { it to ArabicNormalizer.normalize(it.text) }
+                    idx.filter { it.second.contains(norm) }.map { it.first }
+                }
+            }
+        }
+    }
+
+    val filteredRiyad by produceState(initialValue = riyadHadiths, riyadIndex, riyadHadiths, query, selectedRiyadChapter) {
+        if (query.isBlank() && selectedRiyadChapter == "الكل") {
+            value = riyadHadiths
+        } else {
+            if (query.isNotBlank()) delay(100L)
+            value = withContext(Dispatchers.Default) {
+                val norm = ArabicNormalizer.normalize(query)
+                val idx = if (riyadIndex.size == riyadHadiths.size) riyadIndex
+                else riyadHadiths.map { it to ArabicNormalizer.normalize(it.text) }
+                val base = if (selectedRiyadChapter == "الكل") idx
+                else idx.filter { it.first.chapter == selectedRiyadChapter }
+                if (norm.isEmpty()) base.map { it.first }
+                else base.filter { it.second.contains(norm) }.map { it.first }
+            }
         }
     }
 

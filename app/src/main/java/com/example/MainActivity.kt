@@ -4,7 +4,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -38,7 +40,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -104,15 +105,17 @@ class MainActivity : ComponentActivity() {
             var showSplash by remember { mutableStateOf(true) }
 
             LaunchedEffect(Unit) {
-                viewModel.rescheduleAllAlarms()
+                // Non-blocking: TadabborRoot mounts immediately below SplashScreen
             }
 
             TadabborTheme(darkTheme = prefs.darkMode) {
-                Crossfade(targetState = showSplash, label = "splash_crossfade") { splashing ->
-                    if (splashing) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    TadabborRoot(viewModel = viewModel)
+                    AnimatedVisibility(
+                        visible = showSplash,
+                        exit = fadeOut(animationSpec = tween(320))
+                    ) {
                         SplashScreen(onFinished = { showSplash = false })
-                    } else {
-                        TadabborRoot(viewModel = viewModel)
                     }
                 }
             }
@@ -123,56 +126,46 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun TadabborRoot(viewModel: TadabborViewModel) {
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
-    val surahs by viewModel.surahs.collectAsStateWithLifecycle()
-    val juzList by viewModel.juzList.collectAsStateWithLifecycle()
-    val pageList by viewModel.pageList.collectAsStateWithLifecycle()
-    val dailyAyah by viewModel.dailyAyah.collectAsStateWithLifecycle()
-    val dailyHadith by viewModel.dailyHadith.collectAsStateWithLifecycle()
-    val nawawiHadiths by viewModel.nawawiHadiths.collectAsStateWithLifecycle()
-    val riyadHadiths by viewModel.riyadHadiths.collectAsStateWithLifecycle()
-    val favorites by viewModel.favorites.collectAsStateWithLifecycle()
-    val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
-    val notes by viewModel.notes.collectAsStateWithLifecycle()
-    val notesByGlobalId by viewModel.notesByGlobalId.collectAsStateWithLifecycle()
-    val khatmaDays by viewModel.khatmaCompletedDays.collectAsStateWithLifecycle()
-    val ramadanFasted by viewModel.ramadanFastedDays.collectAsStateWithLifecycle()
-    val activeSurah by viewModel.activeSurahMeta.collectAsStateWithLifecycle()
-    val activeAyahs by viewModel.activeSurahAyahs.collectAsStateWithLifecycle()
-    val isLoadingSurah by viewModel.isLoadingSurah.collectAsStateWithLifecycle()
-    val scrollTarget by viewModel.scrollTargetAyah.collectAsStateWithLifecycle()
-    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
-    val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
-    val isSearching by viewModel.isSearching.collectAsStateWithLifecycle()
-    val azkarCounts by viewModel.azkarCounts.collectAsStateWithLifecycle()
-    val salawatToday by viewModel.salawatTodayCount.collectAsStateWithLifecycle()
-    val tasbeehToday by viewModel.tasbeehTodayCount.collectAsStateWithLifecycle()
-    val hijriInfo by viewModel.hijriInfo.collectAsStateWithLifecycle()
-    val prayerSchedule by viewModel.prayerSchedule.collectAsStateWithLifecycle()
-    val nowMillis by viewModel.nowMillis.collectAsStateWithLifecycle()
-    val audioState by viewModel.audioState.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(TopTab.HOME) }
     var subScreen by remember { mutableStateOf(SubScreen.NONE) }
     var prayerInitialTab by remember { mutableIntStateOf(0) }
     var quranInitialTab by remember { mutableIntStateOf(0) }
 
-    fun openSurah(surahId: Int, ayahNumber: Int = 1) {
-        viewModel.openSurah(surahId, ayahNumber)
-        subScreen = SubScreen.SURAH_READER
+    val openSurah: (Int, Int) -> Unit = remember(viewModel) {
+        { surahId, ayahNumber ->
+            subScreen = SubScreen.SURAH_READER
+            viewModel.openSurah(surahId, ayahNumber)
+        }
     }
 
-    fun openQibla() {
-        prayerInitialTab = 1
-        currentTab = TopTab.PRAYER
-        subScreen = SubScreen.NONE
+    val openMushafPage: (Int) -> Unit = remember(viewModel) {
+        { pageNumber ->
+            subScreen = SubScreen.SURAH_READER
+            viewModel.openMushafPage(pageNumber)
+        }
+    }
+
+    val openQibla: () -> Unit = remember {
+        {
+            prayerInitialTab = 1
+            currentTab = TopTab.PRAYER
+            subScreen = SubScreen.NONE
+        }
+    }
+
+    LaunchedEffect(currentTab) {
+        if (currentTab == TopTab.QURAN) {
+            viewModel.ensureDivisionsLoaded()
+        }
     }
 
     val isHomeActive = currentTab == TopTab.HOME && subScreen == SubScreen.NONE
+    val lightIcons = isHomeActive || prefs.darkMode
     val view = LocalView.current
-    SideEffect {
+    LaunchedEffect(lightIcons, view) {
         if (!view.isInEditMode) {
-            val window = (view.context as? ComponentActivity)?.window ?: return@SideEffect
-            val lightIcons = isHomeActive || prefs.darkMode
+            val window = (view.context as? ComponentActivity)?.window ?: return@LaunchedEffect
             val controller = WindowCompat.getInsetsController(window, view)
             controller.isAppearanceLightStatusBars = !lightIcons
             controller.isAppearanceLightNavigationBars = !lightIcons
@@ -260,69 +253,94 @@ private fun TadabborRoot(viewModel: TadabborViewModel) {
                     }
 
                     when (subScreen) {
-                        SubScreen.SURAH_READER -> SurahReaderScreen(
-                            surah = activeSurah,
-                            ayahs = activeAyahs,
-                            isLoading = isLoadingSurah,
-                            scrollTargetAyah = scrollTarget,
-                            prefs = prefs,
-                            favoriteIds = favoriteIds,
-                            notesByGlobalId = notesByGlobalId,
-                            audioState = audioState,
-                            onConsumeScrollTarget = viewModel::consumeScrollTarget,
-                            onBack = { subScreen = SubScreen.NONE },
-                            onFontSizeChange = viewModel::setQuranFontSize,
-                            onSelectReciter = viewModel::setReciter,
-                            onSelectRepeat = viewModel::setAudioRepeat,
-                            onPlayAyah = viewModel::playOrToggleAyah,
-                            onStopAudio = viewModel::stopAudio,
-                            onClearAudioError = viewModel::clearAudioError,
-                            onToggleFavorite = viewModel::toggleFavorite,
-                            onBookmarkAyah = viewModel::saveBookmark,
-                            onSaveNote = viewModel::saveNote,
-                            onLoadIbnKathir = viewModel::loadIbnKathir,
-                            onLoadGharibMeaning = viewModel::loadGharibMeaning
-                        )
+                        SubScreen.SURAH_READER -> {
+                            val activeMushafPage by viewModel.activeMushafPage.collectAsStateWithLifecycle()
+                            val highlightedAyahKey by viewModel.highlightedAyahKey.collectAsStateWithLifecycle()
+                            val isLoadingReader by viewModel.isLoadingReader.collectAsStateWithLifecycle()
+                            val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
+                            val notesByGlobalId by viewModel.notesByGlobalId.collectAsStateWithLifecycle()
+                            val audioState by viewModel.audioState.collectAsStateWithLifecycle()
+                            SurahReaderScreen(
+                                activePage = activeMushafPage,
+                                highlightedAyahKey = highlightedAyahKey,
+                                isLoadingInitial = isLoadingReader,
+                                prefs = prefs,
+                                favoriteIds = favoriteIds,
+                                notesByGlobalId = notesByGlobalId,
+                                audioState = audioState,
+                                onLoadPage = viewModel::loadMushafPage,
+                                onPageChanged = viewModel::onMushafPageChanged,
+                                onClearHighlight = viewModel::clearHighlightedAyah,
+                                onBack = { subScreen = SubScreen.NONE },
+                                onFontSizeChange = viewModel::setQuranFontSize,
+                                onSelectReciter = viewModel::setReciter,
+                                onSelectRepeat = viewModel::setAudioRepeat,
+                                onPlayAyah = viewModel::playOrToggleAyah,
+                                onToggleCurrentAudio = viewModel::playOrToggleCurrentAudio,
+                                onStopAudio = viewModel::stopAudio,
+                                onClearAudioError = viewModel::clearAudioError,
+                                onToggleFavorite = viewModel::toggleFavorite,
+                                onBookmarkAyah = viewModel::saveBookmark,
+                                onSaveNote = viewModel::saveNote,
+                                onLoadIbnKathir = viewModel::loadIbnKathir,
+                                onLoadGharibMeaning = viewModel::loadGharibMeaning
+                            )
+                        }
 
-                        SubScreen.TASBEEH -> TasbeehScreen(
-                            prefs = prefs,
-                            todayCount = tasbeehToday,
-                            onTap = viewModel::incrementTasbeeh,
-                            onReset = viewModel::resetTasbeeh,
-                            onSelectTarget = viewModel::setTasbeehTarget,
-                            onSelectPhraseIndex = viewModel::setTasbeehPhraseIndex,
-                            showBackButton = true,
-                            onBack = { subScreen = SubScreen.NONE }
-                        )
+                        SubScreen.TASBEEH -> {
+                            val tasbeehToday by viewModel.tasbeehTodayCount.collectAsStateWithLifecycle()
+                            TasbeehScreen(
+                                prefs = prefs,
+                                todayCount = tasbeehToday,
+                                onTap = viewModel::incrementTasbeeh,
+                                onReset = viewModel::resetTasbeeh,
+                                onSelectTarget = viewModel::setTasbeehTarget,
+                                onSelectPhraseIndex = viewModel::setTasbeehPhraseIndex,
+                                showBackButton = true,
+                                onBack = { subScreen = SubScreen.NONE }
+                            )
+                        }
 
-                        SubScreen.SALAWAT -> SalawatScreen(
-                            prefs = prefs,
-                            todayCount = salawatToday,
-                            onManualIncrement = viewModel::incrementSalawatManual,
-                            onResetToday = viewModel::resetSalawatToday,
-                            onSelectInterval = viewModel::setSalawatInterval,
-                            onToggleSound = viewModel::setSalawatSound,
-                            onToggleVibrate = viewModel::setSalawatVibrate,
-                            onBack = { subScreen = SubScreen.NONE }
-                        )
+                        SubScreen.SALAWAT -> {
+                            val salawatToday by viewModel.salawatTodayCount.collectAsStateWithLifecycle()
+                            SalawatScreen(
+                                prefs = prefs,
+                                todayCount = salawatToday,
+                                onManualIncrement = viewModel::incrementSalawatManual,
+                                onResetToday = viewModel::resetSalawatToday,
+                                onSelectInterval = viewModel::setSalawatInterval,
+                                onToggleSound = viewModel::setSalawatSound,
+                                onToggleVibrate = viewModel::setSalawatVibrate,
+                                onBack = { subScreen = SubScreen.NONE }
+                            )
+                        }
 
                         SubScreen.NAMES -> NamesOfAllahScreen(onBack = { subScreen = SubScreen.NONE })
                         SubScreen.DUAS -> DuasScreen(onBack = { subScreen = SubScreen.NONE })
-                        SubScreen.LEARNING -> LearningScreen(
-                            nawawiHadiths = nawawiHadiths,
-                            riyadHadiths = riyadHadiths,
-                            onEnsureLoaded = viewModel::loadLearningData,
-                            onBack = { subScreen = SubScreen.NONE }
-                        )
-                        SubScreen.CALENDAR -> CalendarRamadanScreen(
-                            prefs = prefs,
-                            hijriInfo = hijriInfo,
-                            prayerSchedule = prayerSchedule,
-                            fastedDays = ramadanFasted,
-                            onToggleRamadanMode = viewModel::setRamadanMode,
-                            onToggleFastDay = viewModel::toggleRamadanFastDay,
-                            onBack = { subScreen = SubScreen.NONE }
-                        )
+                        SubScreen.LEARNING -> {
+                            val nawawiHadiths by viewModel.nawawiHadiths.collectAsStateWithLifecycle()
+                            val riyadHadiths by viewModel.riyadHadiths.collectAsStateWithLifecycle()
+                            LearningScreen(
+                                nawawiHadiths = nawawiHadiths,
+                                riyadHadiths = riyadHadiths,
+                                onEnsureLoaded = viewModel::loadLearningData,
+                                onBack = { subScreen = SubScreen.NONE }
+                            )
+                        }
+                        SubScreen.CALENDAR -> {
+                            val hijriInfo by viewModel.hijriInfo.collectAsStateWithLifecycle()
+                            val prayerSchedule by viewModel.prayerSchedule.collectAsStateWithLifecycle()
+                            val ramadanFasted by viewModel.ramadanFastedDays.collectAsStateWithLifecycle()
+                            CalendarRamadanScreen(
+                                prefs = prefs,
+                                hijriInfo = hijriInfo,
+                                prayerSchedule = prayerSchedule,
+                                fastedDays = ramadanFasted,
+                                onToggleRamadanMode = viewModel::setRamadanMode,
+                                onToggleFastDay = viewModel::toggleRamadanFastDay,
+                                onBack = { subScreen = SubScreen.NONE }
+                            )
+                        }
                         SubScreen.SETTINGS -> SettingsScreen(
                             prefs = prefs,
                             onToggleDarkMode = viewModel::setDarkMode,
@@ -337,86 +355,118 @@ private fun TadabborRoot(viewModel: TadabborViewModel) {
                         SubScreen.ABOUT -> AboutScreen(onBack = { subScreen = SubScreen.SETTINGS })
 
                         SubScreen.NONE -> when (currentTab) {
-                            TopTab.HOME -> HomeScreen(
-                                prefs = prefs,
-                                dailyAyah = dailyAyah,
-                                dailyHadith = dailyHadith,
-                                dailyDua = viewModel.dailyDua,
-                                hijriInfo = hijriInfo,
-                                prayerSchedule = prayerSchedule,
-                                nowMillis = nowMillis,
-                                salawatTodayCount = salawatToday,
-                                tasbeehTodayCount = tasbeehToday,
-                                khatmaCompletedCount = khatmaDays.size,
-                                onOpenQuran = { quranInitialTab = 0; currentTab = TopTab.QURAN },
-                                onOpenSurah = ::openSurah,
-                                onOpenKhatma = { quranInitialTab = 3; currentTab = TopTab.QURAN },
-                                onOpenAzkar = { currentTab = TopTab.AZKAR },
-                                onOpenDuas = { subScreen = SubScreen.DUAS },
-                                onOpenTasbeeh = { subScreen = SubScreen.TASBEEH },
-                                onOpenPrayer = { prayerInitialTab = 0; currentTab = TopTab.PRAYER },
-                                onOpenQibla = ::openQibla,
-                                onOpenCalendar = { subScreen = SubScreen.CALENDAR },
-                                onOpenLearning = { subScreen = SubScreen.LEARNING },
-                                onOpenSalawat = { subScreen = SubScreen.SALAWAT },
-                                onOpenNames = { subScreen = SubScreen.NAMES },
-                                onOpenSettings = { subScreen = SubScreen.SETTINGS },
-                                onToggleDarkMode = { viewModel.setDarkMode(!prefs.darkMode) },
-                                onQuickSalawatTap = viewModel::incrementSalawatManual
-                            )
+                            TopTab.HOME -> {
+                                val dailyAyah by viewModel.dailyAyah.collectAsStateWithLifecycle()
+                                val dailyHadith by viewModel.dailyHadith.collectAsStateWithLifecycle()
+                                val hijriInfo by viewModel.hijriInfo.collectAsStateWithLifecycle()
+                                val prayerSchedule by viewModel.prayerSchedule.collectAsStateWithLifecycle()
+                                val salawatToday by viewModel.salawatTodayCount.collectAsStateWithLifecycle()
+                                val tasbeehToday by viewModel.tasbeehTodayCount.collectAsStateWithLifecycle()
+                                val khatmaDays by viewModel.khatmaCompletedDays.collectAsStateWithLifecycle()
+                                HomeScreen(
+                                    prefs = prefs,
+                                    dailyAyah = dailyAyah,
+                                    dailyHadith = dailyHadith,
+                                    dailyDua = viewModel.dailyDua,
+                                    hijriInfo = hijriInfo,
+                                    prayerSchedule = prayerSchedule,
+                                    nowMillisFlow = viewModel.nowMillis,
+                                    salawatTodayCount = salawatToday,
+                                    tasbeehTodayCount = tasbeehToday,
+                                    khatmaCompletedCount = khatmaDays.size,
+                                    onOpenQuran = { quranInitialTab = 0; currentTab = TopTab.QURAN },
+                                    onOpenSurah = openSurah,
+                                    onOpenKhatma = { quranInitialTab = 3; currentTab = TopTab.QURAN },
+                                    onOpenAzkar = { currentTab = TopTab.AZKAR },
+                                    onOpenDuas = { subScreen = SubScreen.DUAS },
+                                    onOpenTasbeeh = { subScreen = SubScreen.TASBEEH },
+                                    onOpenPrayer = { prayerInitialTab = 0; currentTab = TopTab.PRAYER },
+                                    onOpenQibla = openQibla,
+                                    onOpenCalendar = { subScreen = SubScreen.CALENDAR },
+                                    onOpenLearning = { subScreen = SubScreen.LEARNING },
+                                    onOpenSalawat = { subScreen = SubScreen.SALAWAT },
+                                    onOpenNames = { subScreen = SubScreen.NAMES },
+                                    onOpenSettings = { subScreen = SubScreen.SETTINGS },
+                                    onToggleDarkMode = { viewModel.setDarkMode(!prefs.darkMode) },
+                                    onQuickSalawatTap = viewModel::incrementSalawatManual
+                                )
+                            }
 
-                            TopTab.QURAN -> QuranListScreen(
-                                surahs = surahs,
-                                juzList = juzList,
-                                pageList = pageList,
-                                favorites = favorites,
-                                notes = notes,
-                                khatmaCompletedDays = khatmaDays,
-                                prefs = prefs,
-                                searchQuery = searchQuery,
-                                searchResults = searchResults,
-                                isSearching = isSearching,
-                                initialTab = quranInitialTab,
-                                onSearchQueryChange = viewModel::updateSearchQuery,
-                                onOpenSurah = ::openSurah,
-                                onRemoveFavorite = viewModel::removeFavorite,
-                                onDeleteNote = viewModel::deleteNote,
-                                onToggleKhatmaDay = viewModel::toggleKhatmaDay,
-                                onResetKhatma = viewModel::resetKhatma
-                            )
+                            TopTab.QURAN -> {
+                                val surahs by viewModel.surahs.collectAsStateWithLifecycle()
+                                val juzList by viewModel.juzList.collectAsStateWithLifecycle()
+                                val pageList by viewModel.pageList.collectAsStateWithLifecycle()
+                                val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+                                val notes by viewModel.notes.collectAsStateWithLifecycle()
+                                val khatmaDays by viewModel.khatmaCompletedDays.collectAsStateWithLifecycle()
+                                val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+                                val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
+                                val isSearching by viewModel.isSearching.collectAsStateWithLifecycle()
+                                QuranListScreen(
+                                    surahs = surahs,
+                                    juzList = juzList,
+                                    pageList = pageList,
+                                    favorites = favorites,
+                                    notes = notes,
+                                    khatmaCompletedDays = khatmaDays,
+                                    prefs = prefs,
+                                    searchQuery = searchQuery,
+                                    searchResults = searchResults,
+                                    isSearching = isSearching,
+                                    initialTab = quranInitialTab,
+                                    onSearchQueryChange = viewModel::updateSearchQuery,
+                                    onOpenSurah = openSurah,
+                                    onOpenMushafPage = openMushafPage,
+                                    onRemoveFavorite = viewModel::removeFavorite,
+                                    onDeleteNote = viewModel::deleteNote,
+                                    onToggleKhatmaDay = viewModel::toggleKhatmaDay,
+                                    onResetKhatma = viewModel::resetKhatma
+                                )
+                            }
 
-                            TopTab.AZKAR -> AzkarScreen(
-                                counts = azkarCounts,
-                                onIncrement = viewModel::incrementZekr,
-                                onResetOne = viewModel::resetZekr,
-                                onResetCategory = viewModel::resetAzkarCategory
-                            )
+                            TopTab.AZKAR -> {
+                                val azkarCounts by viewModel.azkarCounts.collectAsStateWithLifecycle()
+                                AzkarScreen(
+                                    counts = azkarCounts,
+                                    onIncrement = viewModel::incrementZekr,
+                                    onResetOne = viewModel::resetZekr,
+                                    onResetCategory = viewModel::resetAzkarCategory
+                                )
+                            }
 
-                            TopTab.PRAYER -> PrayerQiblaScreen(
-                                prefs = prefs,
-                                schedule = prayerSchedule,
-                                nowMillis = nowMillis,
-                                initialTab = prayerInitialTab,
-                                onTogglePrayerNotifications = viewModel::setPrayerNotifications,
-                                onSelectCity = viewModel::selectCityPreset,
-                                onApplyGps = viewModel::applyGpsCoordinates
-                            )
+                            TopTab.PRAYER -> {
+                                val prayerSchedule by viewModel.prayerSchedule.collectAsStateWithLifecycle()
+                                PrayerQiblaScreen(
+                                    prefs = prefs,
+                                    schedule = prayerSchedule,
+                                    nowMillisFlow = viewModel.nowMillis,
+                                    initialTab = prayerInitialTab,
+                                    onTogglePrayerNotifications = viewModel::setPrayerNotifications,
+                                    onSelectCity = viewModel::selectCityPreset,
+                                    onApplyGps = viewModel::applyGpsCoordinates
+                                )
+                            }
 
-                            TopTab.MORE -> MoreHubScreen(
-                                prefs = prefs,
-                                hijriInfo = hijriInfo,
-                                salawatTodayCount = salawatToday,
-                                tasbeehTodayCount = tasbeehToday,
-                                onOpenDuas = { subScreen = SubScreen.DUAS },
-                                onOpenLearning = { subScreen = SubScreen.LEARNING },
-                                onOpenCalendar = { subScreen = SubScreen.CALENDAR },
-                                onOpenTasbeeh = { subScreen = SubScreen.TASBEEH },
-                                onOpenQibla = ::openQibla,
-                                onOpenSalawat = { subScreen = SubScreen.SALAWAT },
-                                onOpenNames = { subScreen = SubScreen.NAMES },
-                                onOpenSettings = { subScreen = SubScreen.SETTINGS },
-                                onOpenAbout = { subScreen = SubScreen.ABOUT }
-                            )
+                            TopTab.MORE -> {
+                                val hijriInfo by viewModel.hijriInfo.collectAsStateWithLifecycle()
+                                val salawatToday by viewModel.salawatTodayCount.collectAsStateWithLifecycle()
+                                val tasbeehToday by viewModel.tasbeehTodayCount.collectAsStateWithLifecycle()
+                                MoreHubScreen(
+                                    prefs = prefs,
+                                    hijriInfo = hijriInfo,
+                                    salawatTodayCount = salawatToday,
+                                    tasbeehTodayCount = tasbeehToday,
+                                    onOpenDuas = { subScreen = SubScreen.DUAS },
+                                    onOpenLearning = { subScreen = SubScreen.LEARNING },
+                                    onOpenCalendar = { subScreen = SubScreen.CALENDAR },
+                                    onOpenTasbeeh = { subScreen = SubScreen.TASBEEH },
+                                    onOpenQibla = openQibla,
+                                    onOpenSalawat = { subScreen = SubScreen.SALAWAT },
+                                    onOpenNames = { subScreen = SubScreen.NAMES },
+                                    onOpenSettings = { subScreen = SubScreen.SETTINGS },
+                                    onOpenAbout = { subScreen = SubScreen.ABOUT }
+                                )
+                            }
                         }
                     }
                 }

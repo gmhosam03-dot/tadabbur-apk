@@ -8,11 +8,16 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.display.DisplayManager
+import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.Looper
 import android.view.Display
 import android.view.Surface as AndroidSurface
-import android.hardware.display.DisplayManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
@@ -59,6 +64,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -66,7 +78,12 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -90,7 +107,9 @@ import com.example.data.model.PrayerSchedule
 import com.example.data.staticdata.CitiesData
 import com.example.domain.ArabicNormalizer
 import com.example.domain.PrayerTimeCalculator
+import com.example.ui.components.LivePrayerCountdownText
 import com.example.ui.theme.AmiriFontFamily
+import kotlinx.coroutines.flow.StateFlow
 import com.example.ui.theme.EmeraldDarkBg
 import com.example.ui.theme.EmeraldDeep
 import com.example.ui.theme.EmeraldMid
@@ -107,19 +126,45 @@ import kotlin.math.sin
 fun PrayerQiblaScreen(
     prefs: AppPreferencesState,
     schedule: PrayerSchedule,
-    nowMillis: Long,
+    nowMillisFlow: StateFlow<Long>,
     initialTab: Int = 0,
     onTogglePrayerNotifications: (Boolean) -> Unit,
     onSelectCity: (CityPreset) -> Unit,
-    onApplyGps: (Double, Double) -> Unit,
+    onApplyGps: (Double, Double, (String) -> Unit) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) } // 0 = Times, 1 = Qibla
     var showCityPicker by remember { mutableStateOf(false) }
     var locationMessage by remember { mutableStateOf<String?>(null) }
+    var isLocatingGps by remember { mutableStateOf(false) }
 
     val tz = remember(prefs.timeZoneId) { TimeZone.getTimeZone(prefs.timeZoneId) }
+
+    fun startGpsDetection() {
+        if (isLocatingGps) return
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val gpsEnabled = runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
+        val netEnabled = runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)
+        if (!gpsEnabled && !netEnabled) {
+            locationMessage = "خدمة الموقع (GPS) مغلقة. فعّلها من الهاتف أو اختر المحافظة يدويًا."
+            return
+        }
+        isLocatingGps = true
+        locationMessage = "جاري تحديد أقرب محافظة أو مدينة…"
+        scope.launch {
+            val coords = fetchCurrentOrLastLocation(context)
+            isLocatingGps = false
+            if (coords != null) {
+                onApplyGps(coords.first, coords.second) { msg ->
+                    locationMessage = msg
+                }
+            } else {
+                locationMessage = "تعذّر التقاط إشارة GPS حاليًا. يمكنك اختيار محافظتك أو مدينتك يدويًا."
+            }
+        }
+    }
 
     val locationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -127,14 +172,9 @@ fun PrayerQiblaScreen(
         val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
-            fetchLastKnownLocation(context)?.let { (lat, lng) ->
-                onApplyGps(lat, lng)
-                locationMessage = "تم تحديث موقعك بنجاح"
-            } ?: run {
-                locationMessage = "تعذّر التقاط إشارة GPS حاليًا. يمكنك اختيار مدينتك يدويًا."
-            }
+            startGpsDetection()
         } else {
-            locationMessage = "يمكنك اختيار مدينتك يدويًا من القائمة لحساب المواقيت بدقة."
+            locationMessage = "لم يُمنح إذن الموقع. يمكنك اختيار المحافظة أو المدينة يدويًا من القائمة."
         }
     }
 
@@ -241,12 +281,13 @@ fun PrayerQiblaScreen(
                                 .height(48.dp)
                                 .testTag("prayer_city_button")
                         ) {
-                            Text("تغيير المدينة")
+                            Text("تغيير الموقع")
                         }
                     }
 
                     Button(
                         onClick = {
+                            if (isLocatingGps) return@Button
                             val hasFine = ContextCompat.checkSelfPermission(
                                 context, Manifest.permission.ACCESS_FINE_LOCATION
                             ) == PackageManager.PERMISSION_GRANTED
@@ -254,12 +295,7 @@ fun PrayerQiblaScreen(
                                 context, Manifest.permission.ACCESS_COARSE_LOCATION
                             ) == PackageManager.PERMISSION_GRANTED
                             if (hasFine || hasCoarse) {
-                                fetchLastKnownLocation(context)?.let { (lat, lng) ->
-                                    onApplyGps(lat, lng)
-                                    locationMessage = "تم تحديث موقعك من GPS"
-                                } ?: run {
-                                    locationMessage = "تعذّر العثور على موقع GPS حاليًا. استخدم زر تغيير المدينة."
-                                }
+                                startGpsDetection()
                             } else {
                                 locationLauncher.launch(
                                     arrayOf(
@@ -269,22 +305,36 @@ fun PrayerQiblaScreen(
                                 )
                             }
                         },
+                        enabled = !isLocatingGps,
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
                             .testTag("prayer_gps_button")
                     ) {
-                        Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text("تحديد الموقع تلقائيًا (GPS)")
+                        if (isLocatingGps) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text("جاري تحديد موقعك…")
+                        } else {
+                            Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text("تحديد المحافظة تلقائيًا (GPS)")
+                        }
                     }
 
                     if (locationMessage != null) {
                         Text(
                             text = locationMessage!!,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelMedium,
                             color = GoldPrimary
                         )
                     }
@@ -301,7 +351,6 @@ fun PrayerQiblaScreen(
                 ) {
                     // Countdown Card
                     item {
-                        val remaining = (schedule.nextPrayer.timeMillis - nowMillis).coerceAtLeast(0L)
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(22.dp),
@@ -321,8 +370,9 @@ fun PrayerQiblaScreen(
                                     style = MaterialTheme.typography.titleMedium,
                                     color = GoldBright
                                 )
-                                Text(
-                                    text = PrayerTimeCalculator.formatCountdownAr(remaining),
+                                LivePrayerCountdownText(
+                                    targetTimeMillis = schedule.nextPrayer.timeMillis,
+                                    nowMillisFlow = nowMillisFlow,
                                     style = MaterialTheme.typography.headlineLarge,
                                     fontSize = 36.sp,
                                     color = Color.White
@@ -474,6 +524,30 @@ fun PrayerQiblaScreen(
 
     if (showCityPicker) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val initialCountryTab = when (prefs.countryNameAr) {
+            "السعودية" -> 1
+            "الإمارات" -> 2
+            "مصر" -> 0
+            else -> 3
+        }
+        var countryTab by remember { mutableIntStateOf(initialCountryTab) }
+        var searchCityQuery by remember { mutableStateOf("") }
+
+        val displayedCities = remember(countryTab, searchCityQuery) {
+            val baseList = when (countryTab) {
+                0 -> CitiesData.egyptGovernorates
+                1 -> CitiesData.saudiCities
+                2 -> CitiesData.uaeEmirates
+                else -> CitiesData.otherCities
+            }
+            val q = ArabicNormalizer.normalize(searchCityQuery)
+            if (q.isEmpty()) baseList
+            else CitiesData.presets.filter {
+                ArabicNormalizer.normalize(it.nameAr).contains(q) ||
+                    ArabicNormalizer.normalize(it.countryAr).contains(q)
+            }
+        }
+
         ModalBottomSheet(
             onDismissRequest = { showCityPicker = false },
             sheetState = sheetState,
@@ -482,34 +556,86 @@ fun PrayerQiblaScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "اختر مدينتك",
+                    text = "اختر المحافظة أو المدينة",
                     style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(bottom = 12.dp)
+                    color = MaterialTheme.colorScheme.primary
                 )
+
+                OutlinedTextField(
+                    value = searchCityQuery,
+                    onValueChange = { searchCityQuery = it },
+                    placeholder = { Text("ابحث عن محافظة أو مدينة…") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchCityQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchCityQuery = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "مسح")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (searchCityQuery.isBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            0 to "مصر (٢٧)",
+                            1 to "السعودية (${ArabicNormalizer.toArabicDigits(CitiesData.saudiCities.size)})",
+                            2 to "الإمارات (٧)",
+                            3 to "مدن أخرى"
+                        ).forEach { (idx, lbl) ->
+                            FilterChip(
+                                selected = countryTab == idx,
+                                onClick = { countryTab = idx },
+                                label = { Text(lbl) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("city_country_tab_$idx")
+                            )
+                        }
+                    }
+                }
+
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(420.dp),
+                        .height(380.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(CitiesData.presets, key = { "${it.nameAr}_${it.countryAr}" }) { city ->
-                        val isCurrent = city.nameAr == prefs.cityNameAr
+                    items(displayedCities, key = { "${it.nameAr}_${it.countryAr}" }) { city ->
+                        val isCurrent = city.nameAr == prefs.cityNameAr && city.countryAr == prefs.countryNameAr
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
                                     onSelectCity(city)
-                                    locationMessage = null
+                                    locationMessage = "تم حفظ موقعك: ${city.nameAr}، ${city.countryAr}"
                                     showCityPicker = false
                                 },
                             shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(
-                                containerColor = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                            )
+                                containerColor = if (isCurrent) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                }
+                            ),
+                            border = if (isCurrent) BorderStroke(1.dp, GoldPrimary) else null
                         ) {
                             Row(
                                 modifier = Modifier
@@ -518,21 +644,26 @@ fun PrayerQiblaScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "${city.nameAr} — ${city.countryAr}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
-                                )
-                                Text(
-                                    text = city.defaultMethod.labelAr.substringBefore(" ("),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = city.nameAr,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = "${city.countryAr} • ${city.defaultMethod.labelAr.substringBefore(" (")}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (isCurrent) {
+                                    Icon(Icons.Rounded.LocationOn, contentDescription = "الموقع الحالي", tint = GoldPrimary)
+                                }
                             }
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
             }
         }
     }
@@ -600,11 +731,13 @@ private fun QiblaCompassView(
                 SensorManager.remapCoordinateSystem(rotationMatrix, axisX, axisY, remappedMatrix)
                 SensorManager.getOrientation(remappedMatrix, orientation)
                 val deg = ((Math.toDegrees(orientation[0].toDouble()) + 360.0) % 360.0).toFloat()
-                // Smooth circular low-pass filter
+                // Smooth circular low-pass filter with deadband to avoid unnecessary recompositions
                 var delta = deg - azimuth
                 if (delta > 180f) delta -= 360f
                 if (delta < -180f) delta += 360f
-                azimuth = (azimuth + delta * 0.2f + 360f) % 360f
+                if (abs(delta) > 0.4f) {
+                    azimuth = (azimuth + delta * 0.2f + 360f) % 360f
+                }
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
@@ -768,18 +901,71 @@ private fun QiblaCompassView(
 }
 
 @SuppressLint("MissingPermission")
-private fun fetchLastKnownLocation(context: Context): Pair<Double, Double>? {
-    return try {
-        val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        val gps = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-        val net = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-        val best = when {
-            gps != null && net != null -> if (gps.time >= net.time) gps else net
-            gps != null -> gps
-            else -> net
-        }
-        best?.let { it.latitude to it.longitude }
-    } catch (_: Exception) {
-        null
+private suspend fun fetchCurrentOrLastLocation(context: Context): Pair<Double, Double>? {
+    val lm = runCatching { context.getSystemService(Context.LOCATION_SERVICE) as LocationManager }.getOrNull()
+        ?: return null
+
+    // 1. Check cached last known location if reasonably fresh (< 15 minutes)
+    val lastGps = runCatching { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull()
+    val lastNet = runCatching { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()
+    val newestCached = when {
+        lastGps != null && lastNet != null -> if (lastGps.time >= lastNet.time) lastGps else lastNet
+        lastGps != null -> lastGps
+        else -> lastNet
     }
+    val fifteenMinutesMs = 15 * 60 * 1000L
+    if (newestCached != null && (System.currentTimeMillis() - newestCached.time) < fifteenMinutesMs) {
+        return newestCached.latitude to newestCached.longitude
+    }
+
+    // 2. Request a real fresh location fix with a strict 10-second timeout so the app never freezes
+    val provider = when {
+        runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false) -> LocationManager.NETWORK_PROVIDER
+        runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false) -> LocationManager.GPS_PROVIDER
+        else -> return newestCached?.let { it.latitude to it.longitude }
+    }
+
+    val fresh: Location? = withTimeoutOrNull(10_000L) {
+        suspendCancellableCoroutine { cont ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val cancelSignal = CancellationSignal()
+                cont.invokeOnCancellation { cancelSignal.cancel() }
+                try {
+                    lm.getCurrentLocation(
+                        provider,
+                        cancelSignal,
+                        ContextCompat.getMainExecutor(context)
+                    ) { loc ->
+                        if (cont.isActive) cont.resume(loc)
+                    }
+                } catch (_: Exception) {
+                    if (cont.isActive) cont.resume(null)
+                }
+            } else {
+                val listener = object : LocationListener {
+                    override fun onLocationChanged(location: Location) {
+                        runCatching { lm.removeUpdates(this) }
+                        if (cont.isActive) cont.resume(location)
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                    override fun onProviderEnabled(provider: String) {}
+                    override fun onProviderDisabled(provider: String) {}
+                }
+                cont.invokeOnCancellation { runCatching { lm.removeUpdates(listener) } }
+                try {
+                    @Suppress("DEPRECATION")
+                    lm.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+                } catch (_: Exception) {
+                    if (cont.isActive) cont.resume(null)
+                }
+            }
+        }
+    }
+
+    // 3. Fall back gracefully to any cached location if fresh request timed out
+    val chosen = fresh ?: newestCached
+    return chosen?.let { it.latitude to it.longitude }
 }
+

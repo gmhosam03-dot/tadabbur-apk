@@ -34,6 +34,19 @@ data class MushafPageInfo(
     val count: Int
 )
 
+data class MushafPageSegment(
+    val surah: SurahMeta,
+    val showHeader: Boolean,
+    val showBasmala: Boolean,
+    val ayahs: List<AyahItem>
+)
+
+data class MushafPageData(
+    val pageNumber: Int,
+    val juzNumber: Int,
+    val segments: List<MushafPageSegment>
+)
+
 data class QuranSearchResult(
     val surahId: Int,
     val surahName: String,
@@ -147,7 +160,8 @@ enum class CalculationMethod(
     val ishaMinutesAfterMaghrib: Int? = null
 ) {
     EGYPT("EGYPT", "الهيئة المصرية العامة للمساحة", 19.5, ishaAngle = 17.5),
-    UMM_AL_QURA("UMM_AL_QURA", "أم القرى (مكة المكرمة)", 18.5, ishaMinutesAfterMaghrib = 90),
+    UMM_AL_QURA("UMM_AL_QURA", "أم القرى (السعودية)", 18.5, ishaMinutesAfterMaghrib = 90),
+    UAE("UAE", "الهيئة العامة للشؤون الإسلامية والأوقاف (الإمارات)", 18.2, ishaAngle = 18.2),
     MWL("MWL", "رابطة العالم الإسلامي", 18.0, ishaAngle = 17.0),
     ISNA("ISNA", "أمريكا الشمالية (ISNA)", 15.0, ishaAngle = 15.0),
     KARACHI("KARACHI", "جامعة العلوم الإسلامية (كراتشي)", 18.0, ishaAngle = 18.0);

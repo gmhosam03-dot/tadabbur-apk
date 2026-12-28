@@ -18,7 +18,9 @@ import com.example.data.model.AyahItem
 import com.example.data.model.DailyAyahUi
 import com.example.data.model.HadithItem
 import com.example.data.model.JuzInfo
+import com.example.data.model.MushafPageData
 import com.example.data.model.MushafPageInfo
+import com.example.data.model.MushafPageSegment
 import com.example.data.model.QuranSearchResult
 import com.example.data.model.SurahMeta
 import com.example.data.staticdata.DailyAyahsData
@@ -47,7 +49,8 @@ class QuranRepository(
     private val khatmaDao: KhatmaDao,
     private val ramadanFastDao: RamadanFastDao
 ) {
-    private val surahCache = LruCache<Int, List<AyahItem>>(20)
+    private val surahCache = LruCache<Int, List<AyahItem>>(24)
+    private val mushafPageCache = LruCache<Int, MushafPageData>(18)
     private var metaCache: List<SurahMeta>? = null
     private var juzCache: List<JuzInfo>? = null
     private var pageCache: List<MushafPageInfo>? = null
@@ -56,6 +59,7 @@ class QuranRepository(
     private var riyadCache: List<HadithItem>? = null
     private val searchMutex = Mutex()
     private val metaMutex = Mutex()
+    private val divisionsMutex = Mutex()
 
     private data class SearchEntry(
         val surahId: Int,
@@ -91,11 +95,11 @@ class QuranRepository(
         }
     }
 
-    suspend fun getDivisions(): Pair<List<JuzInfo>, List<MushafPageInfo>> {
+    suspend fun getDivisions(): Pair<List<JuzInfo>, List<MushafPageInfo>> = divisionsMutex.withLock {
         val j = juzCache
         val p = pageCache
         if (j != null && p != null) return j to p
-        return withContext(Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             val raw = context.assets.open("quran_divisions.json").bufferedReader().use { it.readText() }
             val root = JSONObject(raw)
             val jArr = root.getJSONArray("juz")
@@ -153,6 +157,74 @@ class QuranRepository(
             }
             surahCache.put(surahId, list)
             list
+        }
+    }
+
+    /**
+     * Finds the exact Mushaf page (1..604) containing the requested (surahId, ayahNumber).
+     */
+    suspend fun getPageForAyah(surahId: Int, ayahNumber: Int): Int {
+        val safeSurah = surahId.coerceIn(1, 114)
+        val ayahs = getSurahAyahs(safeSurah)
+        val target = ayahs.firstOrNull { it.numberInSurah == ayahNumber } ?: ayahs.firstOrNull()
+        return (target?.page ?: 1).coerceIn(1, 604)
+    }
+
+    /**
+     * Loads a single complete Mushaf page (1..604) with all surah segments appearing on it,
+     * cached in memory for smooth zero-lag left/right page swiping.
+     */
+    suspend fun getMushafPage(pageNumber: Int): MushafPageData {
+        val safePage = pageNumber.coerceIn(1, 604)
+        mushafPageCache.get(safePage)?.let { return it }
+
+        val surahsById = getAllSurahs().associateBy { it.id }
+        val (_, pages) = getDivisions()
+        val pageInfo = pages[safePage - 1]
+
+        return withContext(Dispatchers.IO) {
+            val segments = ArrayList<MushafPageSegment>(3)
+            var currentSurahId = pageInfo.startSurah
+            var startAyahInSurah = pageInfo.startAyah
+            var remaining = pageInfo.count
+            var pageJuz = 1
+
+            while (remaining > 0 && currentSurahId <= 114) {
+                val surahMeta = surahsById[currentSurahId] ?: break
+                val surahAyahs = getSurahAyahs(currentSurahId)
+                val startIdx = (startAyahInSurah - 1).coerceIn(0, surahAyahs.size)
+                val available = surahAyahs.size - startIdx
+                if (available <= 0) {
+                    currentSurahId++
+                    startAyahInSurah = 1
+                    continue
+                }
+                val take = minOf(remaining, available)
+                val slice = surahAyahs.subList(startIdx, startIdx + take).toList()
+                if (segments.isEmpty() && slice.isNotEmpty()) {
+                    pageJuz = slice.first().juz
+                }
+                val startsHere = startAyahInSurah == 1
+                segments.add(
+                    MushafPageSegment(
+                        surah = surahMeta,
+                        showHeader = startsHere,
+                        showBasmala = startsHere && currentSurahId != 1 && currentSurahId != 9,
+                        ayahs = slice
+                    )
+                )
+                remaining -= take
+                currentSurahId++
+                startAyahInSurah = 1
+            }
+
+            val data = MushafPageData(
+                pageNumber = safePage,
+                juzNumber = pageJuz,
+                segments = segments
+            )
+            mushafPageCache.put(safePage, data)
+            data
         }
     }
 

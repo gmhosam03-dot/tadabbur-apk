@@ -84,6 +84,7 @@ fun QuranListScreen(
     initialTab: Int = 0, // 0 Surah, 1 Juz, 2 Page, 3 Khatma, 4 Favorites, 5 Notes
     onSearchQueryChange: (String) -> Unit,
     onOpenSurah: (Int, Int) -> Unit,
+    onOpenMushafPage: (Int) -> Unit = { _ -> },
     onRemoveFavorite: (Int) -> Unit,
     onDeleteNote: (Int) -> Unit,
     onToggleKhatmaDay: (Int) -> Unit,
@@ -280,7 +281,7 @@ fun QuranListScreen(
                         items(pageList, key = { it.page }) { pg ->
                             val startName = surahsById[pg.startSurah]?.name ?: ""
                             Card(
-                                modifier = Modifier.fillMaxWidth().clickable { onOpenSurah(pg.startSurah, pg.startAyah) },
+                                modifier = Modifier.fillMaxWidth().clickable { onOpenMushafPage(pg.page) },
                                 shape = RoundedCornerShape(16.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)

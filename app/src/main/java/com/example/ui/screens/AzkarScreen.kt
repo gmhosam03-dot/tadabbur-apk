@@ -63,7 +63,9 @@ fun AzkarScreen(
 ) {
     var selectedCategory by remember { mutableStateOf(ZekrCategory.MORNING) }
     val items = remember(selectedCategory) { AzkarData.byCategory(selectedCategory) }
-    val completedCount = items.count { (counts[it.id] ?: 0) >= it.targetCount }
+    val completedCount = remember(items, counts) {
+        items.count { (counts[it.id] ?: 0) >= it.targetCount }
+    }
     val progress = if (items.isNotEmpty()) completedCount.toFloat() / items.size else 0f
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {

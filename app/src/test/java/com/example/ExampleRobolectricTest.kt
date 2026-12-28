@@ -7,6 +7,7 @@ import com.example.data.model.DuaCategory
 import com.example.data.model.Reciter
 import com.example.data.model.ZekrCategory
 import com.example.data.staticdata.AzkarData
+import com.example.data.staticdata.CitiesData
 import com.example.data.staticdata.DailyAyahsData
 import com.example.data.staticdata.DuasData
 import com.example.data.staticdata.NamesOfAllahData
@@ -125,6 +126,49 @@ class TadabborVerificationTest {
         }
         for (cat in DuaCategory.entries) {
             assertTrue("Duas ${cat.name} empty", DuasData.byCategory(cat).isNotEmpty())
+        }
+    }
+
+    @Test
+    fun governoratesCitiesCalculationMethodsAndGpsLookup_areAccurate() {
+        // Egypt: all 27 governorates using Egyptian General Authority of Survey
+        assertEquals(27, CitiesData.egyptGovernorates.size)
+        assertTrue(CitiesData.egyptGovernorates.all { it.defaultMethod == CalculationMethod.EGYPT && it.timeZoneId == "Africa/Cairo" })
+
+        // Saudi Arabia: major cities including Makkah, Madinah, Riyadh, Jeddah, Dammam using Umm al-Qura
+        val saudiNames = CitiesData.saudiCities.map { it.nameAr }.toSet()
+        listOf("مكة المكرمة", "المدينة المنورة", "الرياض", "جدة", "الدمام").forEach { city ->
+            assertTrue("Missing Saudi city: $city", saudiNames.contains(city))
+        }
+        assertTrue(CitiesData.saudiCities.all { it.defaultMethod == CalculationMethod.UMM_AL_QURA && it.timeZoneId == "Asia/Riyadh" })
+
+        // UAE: all 7 emirates using UAE official method
+        assertEquals(7, CitiesData.uaeEmirates.size)
+        assertTrue(CitiesData.uaeEmirates.all { it.defaultMethod == CalculationMethod.UAE && it.timeZoneId == "Asia/Dubai" })
+
+        // Nearest governorate GPS detection accuracy
+        val nearMansoura = CitiesData.findNearest(31.04, 31.38)
+        assertEquals("الدقهلية (المنصورة)", nearMansoura?.nameAr)
+        assertEquals(CalculationMethod.EGYPT, nearMansoura?.defaultMethod)
+
+        val nearSharjah = CitiesData.findNearest(25.35, 55.42)
+        assertEquals("الشارقة", nearSharjah?.nameAr)
+        assertEquals(CalculationMethod.UAE, nearSharjah?.defaultMethod)
+
+        val nearDammam = CitiesData.findNearest(26.42, 50.09)
+        assertEquals("الدمام", nearDammam?.nameAr)
+        assertEquals(CalculationMethod.UMM_AL_QURA, nearDammam?.defaultMethod)
+
+        // Verify UAE prayer times calculate monotonically
+        val dubaiTimes = PrayerTimeCalculator.calculateForDate(
+            year = 2026, month1Based = 6, day = 21,
+            latitude = 25.2048, longitude = 55.2708,
+            method = CalculationMethod.UAE,
+            timeZone = TimeZone.getTimeZone("Asia/Dubai")
+        )
+        assertEquals(6, dubaiTimes.size)
+        for (i in 0 until dubaiTimes.size - 1) {
+            assertTrue(dubaiTimes[i].timeMillis < dubaiTimes[i + 1].timeMillis)
         }
     }
 }

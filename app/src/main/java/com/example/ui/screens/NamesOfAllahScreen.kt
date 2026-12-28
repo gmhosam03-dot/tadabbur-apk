@@ -53,13 +53,16 @@ fun NamesOfAllahScreen(
     BackHandler { onBack() }
     var query by remember { mutableStateOf("") }
 
-    val filtered = remember(query) {
+    val indexedNames = remember {
+        NamesOfAllahData.all.map {
+            Triple(it, ArabicNormalizer.normalize(it.name), ArabicNormalizer.normalize(it.meaning))
+        }
+    }
+
+    val filtered = remember(query, indexedNames) {
         val norm = ArabicNormalizer.normalize(query)
         if (norm.isEmpty()) NamesOfAllahData.all
-        else NamesOfAllahData.all.filter {
-            ArabicNormalizer.normalize(it.name).contains(norm) ||
-                ArabicNormalizer.normalize(it.meaning).contains(norm)
-        }
+        else indexedNames.filter { it.second.contains(norm) || it.third.contains(norm) }.map { it.first }
     }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {

@@ -2,7 +2,7 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -42,7 +42,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -94,13 +93,8 @@ fun TasbeehScreen(
     val roundsCompleted = todayCount / target
     val sweepFraction by animateFloatAsState(
         targetValue = if (todayCount > 0 && cycleCount == 0) 1f else cycleCount.toFloat() / target.toFloat(),
-        animationSpec = spring(),
+        animationSpec = tween(durationMillis = 140),
         label = "tasbeeh_sweep"
-    )
-    val tapScale by animateFloatAsState(
-        targetValue = 1f,
-        animationSpec = spring(),
-        label = "tap_scale"
     )
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -207,9 +201,7 @@ fun TasbeehScreen(
 
             // Big tactile emerald-gold Tasbeeh Button with Canvas progress arc
             Box(
-                modifier = Modifier
-                    .size(258.dp)
-                    .scale(tapScale),
+                modifier = Modifier.size(258.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
