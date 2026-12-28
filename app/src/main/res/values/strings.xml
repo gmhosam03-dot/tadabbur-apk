@@ -1,0 +1,29 @@
+<resources>
+    <string name="app_name">تدبر</string>
+    <string name="app_tagline">رفيقك اليومي للقرآن والذكر والصلاة</string>
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_quran">القرآن</string>
+    <string name="nav_azkar">الأذكار</string>
+    <string name="nav_prayer">الصلاة</string>
+    <string name="nav_more">المزيد</string>
+    <string name="notif_channel_prayer">مواقيت الصلاة والأذان</string>
+    <string name="notif_channel_prayer_desc">تنبيهات دخول وقت الصلاة</string>
+    <string name="notif_channel_salawat">تذكير الصلاة على النبي ﷺ</string>
+    <string name="notif_channel_salawat_desc">تذكير دوري هادئ بالصلاة على النبي محمد ﷺ</string>
+    <string name="daily_ayah_title">آية اليوم</string>
+    <string name="next_prayer_title">الصلاة القادمة</string>
+    <string name="search_quran_hint">ابحث في آيات القرآن أو أسماء السور…</string>
+    <string name="tafsir_muyassar_title">التفسير الميسر</string>
+    <string name="qibla_title">اتجاه القبلة</string>
+    <string name="tasbeeh_title">السبحة الإلكترونية</string>
+    <string name="salawat_title">تذكير الصلاة على النبي ﷺ</string>
+    <string name="names_title">أسماء الله الحسنى</string>
+    <string name="settings_title">الإعدادات</string>
+    <string name="cd_banner_arch">زخرفة إسلامية خضراء وذهبية</string>
+    <string name="cd_play_audio">تشغيل التلاوة الصوتية</string>
+    <string name="cd_pause_audio">إيقاف التلاوة مؤقتًا</string>
+    <string name="cd_bookmark">حفظ علامة القراءة</string>
+    <string name="cd_favorite">إضافة للمفضلة</string>
+    <string name="cd_qibla_compass">بوصلة اتجاه القبلة</string>
+    <string name="cd_back">رجوع</string>
+</resources>

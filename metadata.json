@@ -1,0 +1,6 @@
+{
+  "name": "تدبر",
+  "description": "تطبيق إسلامي شامل يعمل دون إنترنت: القرآن الكريم، التفسير الميسر، التلاوة الصوتية، الأذكار، السبحة، مواقيت الصلاة، القبلة، التذكير بالصلاة على النبي، وأسماء الله الحسنى.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
