@@ -90,19 +90,20 @@ object PrayerTimeCalculator {
         method: CalculationMethod,
         timeZone: TimeZone = TimeZone.getDefault()
     ): List<PrayerEntry> {
-        val jd = julianDate(year, month1Based, day) - longitude / (15.0 * 24.0)
-        val dayStartCal = Calendar.getInstance(timeZone).apply {
+        val noonCal = Calendar.getInstance(timeZone).apply {
             set(Calendar.YEAR, year)
             set(Calendar.MONTH, month1Based - 1)
             set(Calendar.DAY_OF_MONTH, day)
-            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.HOUR_OF_DAY, 12)
             set(Calendar.MINUTE, 0)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
-        val tzOffsetHours = timeZone.getOffset(dayStartCal.timeInMillis) / 3_600_000.0
+        val tzOffsetHours = timeZone.getOffset(noonCal.timeInMillis) / 3_600_000.0
+        val jd = julianDate(year, month1Based, day) - longitude / (15.0 * 24.0)
 
-        // Standard iterative solar angle refinement (PrayTimes / USNO)
+        // Standard iterative solar angle refinement (PrayTimes / USNO).
+        // Stored in fractions of a day during iteration so jd + t is always in days.
         var fajr = 5.0 / 24.0
         var sunrise = 6.0 / 24.0
         var dhuhr = 12.0 / 24.0
@@ -113,45 +114,71 @@ object PrayerTimeCalculator {
         val sunriseAngle = 0.833 // standard atmospheric refraction + solar radius
 
         repeat(2) {
-            fajr = sunAngleTime(jd + fajr, latitude, method.fajrAngle, directionCCW = true)
-            sunrise = sunAngleTime(jd + sunrise, latitude, sunriseAngle, directionCCW = true)
-            dhuhr = midDay(jd + dhuhr)
-            asr = asrTime(jd + asr, latitude, shadowFactor = 1.0)
-            sunset = sunAngleTime(jd + sunset, latitude, sunriseAngle, directionCCW = false)
+            fajr = sunAngleTime(jd + fajr, latitude, method.fajrAngle, directionCCW = true) / 24.0
+            sunrise = sunAngleTime(jd + sunrise, latitude, sunriseAngle, directionCCW = true) / 24.0
+            dhuhr = midDay(jd + dhuhr) / 24.0
+            asr = asrTime(jd + asr, latitude, shadowFactor = 1.0) / 24.0
+            sunset = sunAngleTime(jd + sunset, latitude, sunriseAngle, directionCCW = false) / 24.0
             isha = if (method.ishaAngle != null) {
-                sunAngleTime(jd + isha, latitude, method.ishaAngle, directionCCW = false)
+                sunAngleTime(jd + isha, latitude, method.ishaAngle, directionCCW = false) / 24.0
             } else {
                 sunset
             }
         }
 
-        val fajrLocal = fixHour(fajr + tzOffsetHours - longitude / 15.0)
-        val sunriseLocal = fixHour(sunrise + tzOffsetHours - longitude / 15.0)
-        val dhuhrLocal = fixHour(dhuhr + tzOffsetHours - longitude / 15.0)
-        val asrLocal = fixHour(asr + tzOffsetHours - longitude / 15.0)
-        val maghribLocal = fixHour(sunset + tzOffsetHours - longitude / 15.0)
-        val ishaLocal = if (method.ishaMinutesAfterMaghrib != null) {
-            fixHour(maghribLocal + method.ishaMinutesAfterMaghrib / 60.0)
-        } else {
-            fixHour(isha + tzOffsetHours - longitude / 15.0)
+        val ishaMinutesAfterMaghrib = when {
+            method == CalculationMethod.UMM_AL_QURA && isRamadanDate(noonCal.timeInMillis, timeZone) -> 120
+            else -> method.ishaMinutesAfterMaghrib
         }
 
-        fun hoursToMillis(hours: Double): Long {
-            val totalMinutes = (hours * 60.0 + 0.5).toInt()
-            return (Calendar.getInstance(timeZone).apply {
-                timeInMillis = dayStartCal.timeInMillis
-                add(Calendar.MINUTE, totalMinutes)
-            }).timeInMillis
+        val fajrLocal = fixHour(fajr * 24.0 + tzOffsetHours - longitude / 15.0)
+        val sunriseLocal = fixHour(sunrise * 24.0 + tzOffsetHours - longitude / 15.0)
+        val dhuhrLocal = fixHour(dhuhr * 24.0 + tzOffsetHours - longitude / 15.0)
+        val asrLocal = fixHour(asr * 24.0 + tzOffsetHours - longitude / 15.0)
+        val maghribLocal = fixHour(sunset * 24.0 + tzOffsetHours - longitude / 15.0)
+        val ishaLocal = if (ishaMinutesAfterMaghrib != null) {
+            fixHour(maghribLocal + ishaMinutesAfterMaghrib / 60.0)
+        } else {
+            fixHour(isha * 24.0 + tzOffsetHours - longitude / 15.0)
+        }
+
+        fun hoursToMillis(hours: Double, offsetMinutes: Int = 0): Long {
+            val totalMinutes = Math.round((hours * 60.0) + offsetMinutes).toInt()
+            val dayDelta = floor(totalMinutes / 1440.0).toInt()
+            val minuteOfDay = ((totalMinutes % 1440) + 1440) % 1440
+            val hour = minuteOfDay / 60
+            val minute = minuteOfDay % 60
+            return Calendar.getInstance(timeZone).apply {
+                set(Calendar.YEAR, year)
+                set(Calendar.MONTH, month1Based - 1)
+                set(Calendar.DAY_OF_MONTH, day)
+                add(Calendar.DAY_OF_MONTH, dayDelta)
+                set(Calendar.HOUR_OF_DAY, hour)
+                set(Calendar.MINUTE, minute)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
         }
 
         return listOf(
-            PrayerEntry("fajr", "الفجر", hoursToMillis(fajrLocal)),
-            PrayerEntry("sunrise", "الشروق", hoursToMillis(sunriseLocal)),
-            PrayerEntry("dhuhr", "الظهر", hoursToMillis(dhuhrLocal)),
-            PrayerEntry("asr", "العصر", hoursToMillis(asrLocal)),
-            PrayerEntry("maghrib", "المغرب", hoursToMillis(maghribLocal)),
-            PrayerEntry("isha", "العشاء", hoursToMillis(ishaLocal))
+            PrayerEntry("fajr", "الفجر", hoursToMillis(fajrLocal, method.fajrOffsetMinutes)),
+            PrayerEntry("sunrise", "الشروق", hoursToMillis(sunriseLocal, method.sunriseOffsetMinutes)),
+            PrayerEntry("dhuhr", "الظهر", hoursToMillis(dhuhrLocal, method.dhuhrOffsetMinutes)),
+            PrayerEntry("asr", "العصر", hoursToMillis(asrLocal, method.asrOffsetMinutes)),
+            PrayerEntry("maghrib", "المغرب", hoursToMillis(maghribLocal, method.maghribOffsetMinutes)),
+            PrayerEntry("isha", "العشاء", hoursToMillis(ishaLocal, method.ishaOffsetMinutes))
         )
+    }
+
+    private fun isRamadanDate(millis: Long, timeZone: TimeZone): Boolean {
+        return try {
+            val cal = IslamicCalendar()
+            cal.timeZone = android.icu.util.TimeZone.getTimeZone(timeZone.id)
+            cal.timeInMillis = millis
+            cal.get(IslamicCalendar.MONTH) == 8 // 0-based Ramadan
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun calculateQiblaBearing(latitude: Double, longitude: Double): Double {
@@ -268,7 +295,9 @@ object PrayerTimeCalculator {
         val l = fixAngle(q + 1.915 * sinDeg(g) + 0.020 * sinDeg(2 * g))
         val e = 23.439 - 0.00000036 * d
         val ra = atan2Deg(cosDeg(e) * sinDeg(l), cosDeg(l)) / 15.0
-        val eqT = q / 15.0 - fixHour(ra)
+        var eqT = q / 15.0 - fixHour(ra)
+        if (eqT > 12.0) eqT -= 24.0
+        if (eqT < -12.0) eqT += 24.0
         val decl = asinDeg(sinDeg(e) * sinDeg(l))
         return decl to eqT
     }

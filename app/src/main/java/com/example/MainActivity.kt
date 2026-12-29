@@ -4,9 +4,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -59,12 +56,17 @@ import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.AzkarScreen
 import com.example.ui.screens.CalendarRamadanScreen
 import com.example.ui.screens.DuasScreen
+import com.example.audio.PlaybackSharedState
+import com.example.audio.QuranPlaybackService
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.KidsVoicesScreen
 import com.example.ui.screens.LearningScreen
 import com.example.ui.screens.MoreHubScreen
 import com.example.ui.screens.NamesOfAllahScreen
 import com.example.ui.screens.PrayerQiblaScreen
 import com.example.ui.screens.QuranListScreen
+import com.example.ui.screens.RecitersHubMode
+import com.example.ui.screens.RecitersHubScreen
 import com.example.ui.screens.SalawatScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SplashScreen
@@ -92,39 +94,50 @@ private enum class TopTab(
 }
 
 private enum class SubScreen {
-    NONE, SURAH_READER, TASBEEH, SALAWAT, NAMES, DUAS, LEARNING, CALENDAR, SETTINGS, ABOUT
+    NONE, SURAH_READER, SHEIKHS_VOICES, KIDS_VOICES, TASBEEH, SALAWAT, NAMES, DUAS, LEARNING, CALENDAR, SETTINGS, ABOUT
 }
 
 class MainActivity : ComponentActivity() {
+    private val openPlayingSignal = mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (intent?.getBooleanExtra(QuranPlaybackService.EXTRA_OPEN_PLAYING_AYAH, false) == true) {
+            openPlayingSignal.intValue += 1
+        }
         setContent {
             val viewModel: TadabborViewModel = viewModel()
             val prefs by viewModel.preferences.collectAsStateWithLifecycle()
-            var showSplash by remember { mutableStateOf(true) }
-
-            LaunchedEffect(Unit) {
-                // Non-blocking: TadabborRoot mounts immediately below SplashScreen
-            }
+            var showSplash by remember { mutableStateOf(openPlayingSignal.intValue == 0) }
 
             TadabborTheme(darkTheme = prefs.darkMode) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    TadabborRoot(viewModel = viewModel)
-                    AnimatedVisibility(
-                        visible = showSplash,
-                        exit = fadeOut(animationSpec = tween(320))
-                    ) {
+                    TadabborRoot(
+                        viewModel = viewModel,
+                        openPlayingSignal = openPlayingSignal.intValue
+                    )
+                    if (showSplash) {
                         SplashScreen(onFinished = { showSplash = false })
                     }
                 }
             }
         }
     }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(QuranPlaybackService.EXTRA_OPEN_PLAYING_AYAH, false)) {
+            openPlayingSignal.intValue += 1
+        }
+    }
 }
 
 @Composable
-private fun TadabborRoot(viewModel: TadabborViewModel) {
+private fun TadabborRoot(
+    viewModel: TadabborViewModel,
+    openPlayingSignal: Int = 0
+) {
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(TopTab.HOME) }
@@ -135,7 +148,14 @@ private fun TadabborRoot(viewModel: TadabborViewModel) {
     val openSurah: (Int, Int) -> Unit = remember(viewModel) {
         { surahId, ayahNumber ->
             subScreen = SubScreen.SURAH_READER
-            viewModel.openSurah(surahId, ayahNumber)
+            viewModel.openSurah(surahId, ayahNumber, autoPlay = true)
+        }
+    }
+
+    val openSurahNoAutoPlay: (Int, Int) -> Unit = remember(viewModel) {
+        { surahId, ayahNumber ->
+            subScreen = SubScreen.SURAH_READER
+            viewModel.openSurah(surahId, ayahNumber, autoPlay = false)
         }
     }
 
@@ -151,6 +171,20 @@ private fun TadabborRoot(viewModel: TadabborViewModel) {
             prayerInitialTab = 1
             currentTab = TopTab.PRAYER
             subScreen = SubScreen.NONE
+        }
+    }
+
+    // Returning from the playback notification jumps straight to the currently playing ayah/surah
+    LaunchedEffect(openPlayingSignal) {
+        if (openPlayingSignal > 0) {
+            val st = PlaybackSharedState.current()
+            val sId = st.currentSurahId
+            if (st.isKidsMode && st.isFullSurahMode) {
+                subScreen = SubScreen.KIDS_VOICES
+            } else if (sId != null) {
+                subScreen = SubScreen.SURAH_READER
+                viewModel.openSurah(sId, st.currentAyahNumber ?: 1, autoPlay = false)
+            }
         }
     }
 
@@ -273,10 +307,13 @@ private fun TadabborRoot(viewModel: TadabborViewModel) {
                                 onClearHighlight = viewModel::clearHighlightedAyah,
                                 onBack = { subScreen = SubScreen.NONE },
                                 onFontSizeChange = viewModel::setQuranFontSize,
+                                onSelectRecitationStyle = viewModel::setRecitationStyle,
                                 onSelectReciter = viewModel::setReciter,
                                 onSelectRepeat = viewModel::setAudioRepeat,
                                 onPlayAyah = viewModel::playOrToggleAyah,
                                 onToggleCurrentAudio = viewModel::playOrToggleCurrentAudio,
+                                onNextTrack = viewModel::nextAudioTrack,
+                                onPreviousTrack = viewModel::previousAudioTrack,
                                 onStopAudio = viewModel::stopAudio,
                                 onClearAudioError = viewModel::clearAudioError,
                                 onToggleFavorite = viewModel::toggleFavorite,
@@ -284,6 +321,51 @@ private fun TadabborRoot(viewModel: TadabborViewModel) {
                                 onSaveNote = viewModel::saveNote,
                                 onLoadIbnKathir = viewModel::loadIbnKathir,
                                 onLoadGharibMeaning = viewModel::loadGharibMeaning
+                            )
+                        }
+
+                        SubScreen.SHEIKHS_VOICES -> {
+                            val surahs by viewModel.surahs.collectAsStateWithLifecycle()
+                            val audioState by viewModel.audioState.collectAsStateWithLifecycle()
+                            LaunchedEffect(Unit) { viewModel.ensureDivisionsLoaded() }
+                            RecitersHubScreen(
+                                mode = RecitersHubMode.SHEIKHS,
+                                prefs = prefs,
+                                surahs = surahs,
+                                audioState = audioState,
+                                onSelectSheikh = viewModel::setReciter,
+                                onPlaySheikhSurah = viewModel::playSheikhSurah,
+                                onSelectKidsStyle = {},
+                                onSelectKidsReciter = {},
+                                onPlayKidsSurah = { _, _, _ -> },
+                                onOpenSurahInReader = openSurahNoAutoPlay,
+                                onToggleCurrentAudio = viewModel::playOrToggleCurrentAudio,
+                                onNextTrack = viewModel::nextAudioTrack,
+                                onPreviousTrack = viewModel::previousAudioTrack,
+                                onStopAudio = viewModel::stopAudio,
+                                onClearAudioError = viewModel::clearAudioError,
+                                onBack = { subScreen = SubScreen.NONE }
+                            )
+                        }
+
+                        SubScreen.KIDS_VOICES -> {
+                            val surahs by viewModel.surahs.collectAsStateWithLifecycle()
+                            val audioState by viewModel.audioState.collectAsStateWithLifecycle()
+                            LaunchedEffect(Unit) { viewModel.ensureDivisionsLoaded() }
+                            KidsVoicesScreen(
+                                prefs = prefs,
+                                surahs = surahs,
+                                audioState = audioState,
+                                onSelectKidsStyle = viewModel::setKidsStyle,
+                                onSelectKidsReciter = viewModel::setKidsReciterId,
+                                onPlayKidsSurah = viewModel::playKidsSurah,
+                                onOpenSurahInReader = openSurahNoAutoPlay,
+                                onToggleCurrentAudio = viewModel::playOrToggleCurrentAudio,
+                                onNextTrack = viewModel::nextAudioTrack,
+                                onPreviousTrack = viewModel::previousAudioTrack,
+                                onStopAudio = viewModel::stopAudio,
+                                onClearAudioError = viewModel::clearAudioError,
+                                onBack = { subScreen = SubScreen.NONE }
                             )
                         }
 
@@ -345,6 +427,7 @@ private fun TadabborRoot(viewModel: TadabborViewModel) {
                             prefs = prefs,
                             onToggleDarkMode = viewModel::setDarkMode,
                             onFontSizeChange = viewModel::setQuranFontSize,
+                            onSelectRecitationStyle = viewModel::setRecitationStyle,
                             onSelectReciter = viewModel::setReciter,
                             onTogglePrayerNotifications = viewModel::setPrayerNotifications,
                             onSelectCalculationMethod = viewModel::setCalculationMethod,
@@ -386,9 +469,12 @@ private fun TadabborRoot(viewModel: TadabborViewModel) {
                                     onOpenLearning = { subScreen = SubScreen.LEARNING },
                                     onOpenSalawat = { subScreen = SubScreen.SALAWAT },
                                     onOpenNames = { subScreen = SubScreen.NAMES },
+                                    onOpenSheikhsVoices = { subScreen = SubScreen.SHEIKHS_VOICES },
+                                    onOpenKidsVoices = { subScreen = SubScreen.KIDS_VOICES },
                                     onOpenSettings = { subScreen = SubScreen.SETTINGS },
                                     onToggleDarkMode = { viewModel.setDarkMode(!prefs.darkMode) },
-                                    onQuickSalawatTap = viewModel::incrementSalawatManual
+                                    onQuickSalawatTap = viewModel::incrementSalawatManual,
+                                    onPrayerRollover = viewModel::refreshPrayerSchedule
                                 )
                             }
 
@@ -443,7 +529,8 @@ private fun TadabborRoot(viewModel: TadabborViewModel) {
                                     initialTab = prayerInitialTab,
                                     onTogglePrayerNotifications = viewModel::setPrayerNotifications,
                                     onSelectCity = viewModel::selectCityPreset,
-                                    onApplyGps = viewModel::applyGpsCoordinates
+                                    onApplyGps = viewModel::applyGpsCoordinates,
+                                    onPrayerRollover = viewModel::refreshPrayerSchedule
                                 )
                             }
 
@@ -463,6 +550,8 @@ private fun TadabborRoot(viewModel: TadabborViewModel) {
                                     onOpenQibla = openQibla,
                                     onOpenSalawat = { subScreen = SubScreen.SALAWAT },
                                     onOpenNames = { subScreen = SubScreen.NAMES },
+                                    onOpenSheikhsVoices = { subScreen = SubScreen.SHEIKHS_VOICES },
+                                    onOpenKidsVoices = { subScreen = SubScreen.KIDS_VOICES },
                                     onOpenSettings = { subScreen = SubScreen.SETTINGS },
                                     onOpenAbout = { subScreen = SubScreen.ABOUT }
                                 )

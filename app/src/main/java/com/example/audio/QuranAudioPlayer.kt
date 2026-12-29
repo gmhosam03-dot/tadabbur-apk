@@ -1,49 +1,200 @@
 package com.example.audio
 
-import android.media.AudioAttributes
-import android.media.MediaPlayer
+import android.content.ComponentName
+import android.content.Context
+import android.net.Uri
+import android.os.Bundle
+import androidx.core.content.ContextCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.example.data.model.AyahItem
+import com.example.data.model.KidsReciter
+import com.example.data.model.KidsRecitersData
 import com.example.data.model.Reciter
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.example.data.repository.QuranRepository
+import com.example.domain.ArabicNormalizer
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import java.util.concurrent.Executors
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
 
-data class AudioPlaybackState(
-    val isPlaying: Boolean = false,
-    val isLoading: Boolean = false,
-    val currentSurahId: Int? = null,
-    val currentAyahNumber: Int? = null,
-    val currentGlobalNumber: Int? = null,
-    val reciter: Reciter = Reciter.ALAFASY,
-    val repeatTarget: Int = 1, // 1, 3, 5, or 0 for infinite
-    val repeatCompleted: Int = 0,
-    val errorMessage: String? = null
-)
+/**
+ * UI-facing controller connected to [QuranPlaybackService] via Media3 [MediaController].
+ * Builds playlists off the main thread for instant tap response, guarantees ONE audio stream
+ * at any moment (zero Sheikh/Child overlap), prefetches upcoming ayahs ahead of playback,
+ * and chains surahs gaplessly in the background and on the lock screen.
+ */
+class QuranAudioPlayer(
+    private val context: Context,
+    private val repository: QuranRepository
+) {
+    private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-class QuranAudioPlayer {
-    private val audioExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "tadabbor-audio").apply { isDaemon = true }
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    @Volatile
+    private var controller: MediaController? = null
+    private val pendingActions = ArrayDeque<(MediaController) -> Unit>()
+    private val playbackRequestSeq = AtomicInteger(0)
+
+    val state: StateFlow<AudioPlaybackState> = PlaybackSharedState.state
+
+    init {
+        PlaybackSharedState.onSurahEndedCallback = { surahId, isKidsMode, kidsReciterId ->
+            scope.launch {
+                advanceToNextSurah(surahId, isKidsMode, kidsReciterId)
+            }
+        }
     }
-    private val generation = AtomicInteger(0)
 
-    @Volatile
-    private var mediaPlayer: MediaPlayer? = null
-    @Volatile
-    private var onTrackCompleted: ((Int, Int) -> Unit)? = null
-    @Volatile
-    private var currentRepeatTarget: Int = 1
+    private fun ensureController(action: (MediaController) -> Unit) {
+        val existing = controller
+        if (existing != null && existing.isConnected) {
+            action(existing)
+            return
+        }
+        pendingActions.addLast(action)
+        if (controllerFuture != null) return
 
-    private val _state = MutableStateFlow(AudioPlaybackState())
-    val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
-
-    fun setOnTrackCompletedListener(listener: (surahId: Int, ayahNumber: Int) -> Unit) {
-        onTrackCompleted = listener
+        val token = SessionToken(appContext, ComponentName(appContext, QuranPlaybackService::class.java))
+        val future = MediaController.Builder(appContext, token).buildAsync()
+        controllerFuture = future
+        future.addListener(
+            {
+                try {
+                    val mc = future.get()
+                    controller = mc
+                    mc.repeatMode = if (PlaybackSharedState.repeatTarget == 0) {
+                        Player.REPEAT_MODE_ONE
+                    } else {
+                        Player.REPEAT_MODE_OFF
+                    }
+                    while (pendingActions.isNotEmpty()) {
+                        pendingActions.removeFirst().invoke(mc)
+                    }
+                } catch (_: Exception) {
+                    pendingActions.clear()
+                    controllerFuture = null
+                    PlaybackSharedState.update {
+                        it.copy(
+                            isLoading = false,
+                            isPlaying = false,
+                            errorMessage = "تعذّر بدء مشغّل التلاوة. حاول مرة أخرى."
+                        )
+                    }
+                }
+            },
+            ContextCompat.getMainExecutor(appContext)
+        )
     }
 
     fun setRepeatTarget(target: Int) {
-        currentRepeatTarget = target
-        _state.value = _state.value.copy(repeatTarget = target, repeatCompleted = 0)
+        PlaybackSharedState.repeatTarget = target
+        PlaybackSharedState.repeatCompleted = 0
+        PlaybackSharedState.update { it.copy(repeatTarget = target, repeatCompleted = 0) }
+        controller?.repeatMode = if (target == 0) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+    }
+
+    /**
+     * Plays an adult SHEIKH surah starting at [startAyahNumber] immediately,
+     * stopping any previously running child/sheikh audio with zero overlap.
+     */
+    fun playSurahFromAyah(
+        surahId: Int,
+        surahName: String,
+        ayahs: List<AyahItem>,
+        startAyahNumber: Int,
+        reciter: Reciter,
+        repeatTarget: Int = PlaybackSharedState.repeatTarget,
+        allowToggleIfSame: Boolean = false
+    ) {
+        if (ayahs.isEmpty()) return
+        setRepeatTarget(repeatTarget)
+
+        val current = PlaybackSharedState.current()
+        if (allowToggleIfSame &&
+            !current.isKidsMode &&
+            current.currentSurahId == surahId &&
+            current.currentAyahNumber == startAyahNumber &&
+            current.reciter == reciter &&
+            controller != null &&
+            (controller?.mediaItemCount ?: 0) > 0
+        ) {
+            togglePlayPause()
+            return
+        }
+
+        val reqId = playbackRequestSeq.incrementAndGet()
+        val startIndex = ayahs.indexOfFirst { it.numberInSurah == startAyahNumber }.coerceAtLeast(0)
+        val startAyah = ayahs[startIndex]
+
+        // Immediately cancel old downloads and reflect active Sheikh in UI in 0ms
+        QuranAudioPrefetcher.cancelAll()
+        PlaybackSharedState.set(
+            AudioPlaybackState(
+                isPlaying = false,
+                isLoading = true,
+                currentSurahId = surahId,
+                currentSurahName = surahName,
+                currentAyahNumber = startAyah.numberInSurah,
+                currentGlobalNumber = startAyah.globalNumber,
+                currentPage = startAyah.page,
+                reciter = reciter,
+                currentReciterName = reciter.displayName,
+                currentStyleLabel = reciter.style.shortLabelAr,
+                isKidsMode = false,
+                activeKidsReciterId = null,
+                isFullSurahMode = false,
+                isPlayingFromCache = false,
+                repeatTarget = repeatTarget,
+                repeatCompleted = 0,
+                errorMessage = null
+            )
+        )
+
+        val currentUrl = reciter.audioUrl(surahId, startAyah.numberInSurah)
+        val upcomingUrls = ayahs.drop(startIndex + 1).take(8).map { reciter.audioUrl(surahId, it.numberInSurah) }
+        if (upcomingUrls.isNotEmpty()) {
+            QuranAudioPrefetcher.prefetchWindow(appContext, upcomingUrls, excludeUrl = currentUrl)
+        }
+
+        // Build MediaItem playlist off the Main Thread so even Al-Baqarah (286 ayahs) never drops a frame
+        scope.launch {
+            val mediaItems = withContext(Dispatchers.Default) {
+                ayahs.map { ayah ->
+                    buildAyahMediaItem(
+                        url = reciter.audioUrl(surahId, ayah.numberInSurah),
+                        surahId = surahId,
+                        surahName = surahName,
+                        ayahNumber = ayah.numberInSurah,
+                        globalNumber = ayah.globalNumber,
+                        page = ayah.page,
+                        reciterId = reciter.id,
+                        reciterName = reciter.displayName,
+                        styleLabel = reciter.style.shortLabelAr,
+                        isKidsMode = false,
+                        kidsReciterId = null
+                    )
+                }
+            }
+            if (reqId != playbackRequestSeq.get()) return@launch
+            ensureController { mc ->
+                if (reqId != playbackRequestSeq.get()) return@ensureController
+                mc.stop()
+                mc.repeatMode = if (repeatTarget == 0) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                mc.setMediaItems(mediaItems, startIndex, 0L)
+                mc.prepare()
+                mc.play()
+            }
+        }
     }
 
     fun playAyah(
@@ -51,170 +202,323 @@ class QuranAudioPlayer {
         ayahNumber: Int,
         globalNumber: Int,
         reciter: Reciter,
-        repeatTarget: Int = currentRepeatTarget
+        surahName: String = "",
+        repeatTarget: Int = PlaybackSharedState.repeatTarget
     ) {
-        currentRepeatTarget = repeatTarget
-        val current = _state.value
-        if (current.currentGlobalNumber == globalNumber && current.reciter == reciter && mediaPlayer != null) {
-            if (current.isPlaying) {
-                pause()
-                return
-            } else if (!current.isLoading) {
-                resume()
-                return
-            }
+        val current = PlaybackSharedState.current()
+        if (!current.isKidsMode &&
+            current.currentGlobalNumber == globalNumber &&
+            current.reciter == reciter &&
+            controller != null &&
+            (controller?.mediaItemCount ?: 0) > 0
+        ) {
+            togglePlayPause()
+            return
         }
 
-        // Update UI state synchronously for instant visual feedback on tap
-        val myGen = generation.incrementAndGet()
-        _state.value = AudioPlaybackState(
-            isPlaying = false,
-            isLoading = true,
-            currentSurahId = surahId,
-            currentAyahNumber = ayahNumber,
-            currentGlobalNumber = globalNumber,
-            reciter = reciter,
-            repeatTarget = repeatTarget,
-            repeatCompleted = 0,
-            errorMessage = null
+        val reqId = playbackRequestSeq.incrementAndGet()
+        QuranAudioPrefetcher.cancelAll()
+        PlaybackSharedState.set(
+            AudioPlaybackState(
+                isPlaying = false,
+                isLoading = true,
+                currentSurahId = surahId,
+                currentSurahName = surahName,
+                currentAyahNumber = ayahNumber,
+                currentGlobalNumber = globalNumber,
+                reciter = reciter,
+                currentReciterName = reciter.displayName,
+                currentStyleLabel = reciter.style.shortLabelAr,
+                isKidsMode = false,
+                repeatTarget = repeatTarget
+            )
         )
 
-        // All MediaPlayer creation, release, setDataSource, and prepareAsync run off the UI thread
-        val url = reciter.audioUrl(globalNumber)
-        audioExecutor.execute {
-            if (generation.get() != myGen) return@execute
-            releasePlayerInternal()
-            if (generation.get() != myGen) return@execute
-
-            val player = MediaPlayer()
-            mediaPlayer = player
-            try {
-                player.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .build()
-                )
-                player.setDataSource(url)
-                player.setOnPreparedListener { mp ->
-                    audioExecutor.execute {
-                        if (generation.get() != myGen) {
-                            releaseSpecific(mp)
-                            return@execute
-                        }
-                        try {
-                            mp.start()
-                            _state.value = _state.value.copy(
-                                isPlaying = true,
-                                isLoading = false,
-                                errorMessage = null
-                            )
-                        } catch (_: Exception) {
-                            _state.value = _state.value.copy(isPlaying = false, isLoading = false)
-                        }
-                    }
-                }
-                player.setOnCompletionListener { mp ->
-                    if (generation.get() != myGen) return@setOnCompletionListener
-                    val st = _state.value
-                    val nextDone = st.repeatCompleted + 1
-                    val shouldRepeat = currentRepeatTarget == 0 || nextDone < currentRepeatTarget
-                    if (shouldRepeat) {
-                        _state.value = st.copy(repeatCompleted = nextDone, isPlaying = true)
-                        audioExecutor.execute {
-                            if (generation.get() != myGen) return@execute
-                            try {
-                                mp.seekTo(0)
-                                mp.start()
-                            } catch (_: Exception) {
-                                _state.value = st.copy(isPlaying = false, isLoading = false)
-                            }
-                        }
-                    } else {
-                        _state.value = st.copy(isPlaying = false, isLoading = false, repeatCompleted = 0)
-                        onTrackCompleted?.invoke(surahId, ayahNumber)
-                    }
-                }
-                player.setOnErrorListener { _, _, _ ->
-                    if (generation.get() == myGen) {
-                        _state.value = _state.value.copy(
-                            isPlaying = false,
-                            isLoading = false,
-                            errorMessage = "تعذّر تشغيل التلاوة. تأكد من اتصالك بالإنترنت ثم حاول مرة أخرى."
-                        )
-                        audioExecutor.execute {
-                            if (generation.get() == myGen) releasePlayerInternal()
-                        }
-                    }
-                    true
-                }
-                player.prepareAsync()
-            } catch (_: Exception) {
-                if (generation.get() == myGen) {
-                    _state.value = _state.value.copy(
-                        isPlaying = false,
-                        isLoading = false,
-                        errorMessage = "تعذّر تحميل الملف الصوتي. تحقق من الاتصال بالإنترنت."
-                    )
-                    releasePlayerInternal()
+        scope.launch {
+            val (resolvedName, ayahs) = withContext(Dispatchers.IO) {
+                val meta = repository.getAllSurahs().firstOrNull { it.id == surahId }
+                val list = repository.getSurahAyahs(surahId)
+                (surahName.ifEmpty { meta?.name.orEmpty() }) to list
+            }
+            if (reqId != playbackRequestSeq.get()) return@launch
+            if (ayahs.isNotEmpty()) {
+                playSurahFromAyah(surahId, resolvedName, ayahs, ayahNumber, reciter, repeatTarget)
+            } else {
+                PlaybackSharedState.update {
+                    it.copy(isLoading = false, errorMessage = "تعذّر تحميل آيات السورة للتشغيل.")
                 }
             }
+        }
+    }
+
+    /**
+     * Plays a REAL CHILD reciter full-surah MP3 immediately, stopping any previously running
+     * sheikh/child audio with zero overlap and queueing all supported surahs for automatic advancement.
+     */
+    fun playKidsFullSurah(
+        startSurahId: Int,
+        kidsReciter: KidsReciter,
+        allSurahs: List<Pair<Int, String>>,
+        allowToggleIfSame: Boolean = false
+    ) {
+        if (!kidsReciter.supportsSurah(startSurahId)) return
+        val current = PlaybackSharedState.current()
+        if (allowToggleIfSame &&
+            current.isKidsMode &&
+            current.isFullSurahMode &&
+            current.activeKidsReciterId == kidsReciter.id &&
+            current.currentSurahId == startSurahId &&
+            controller != null &&
+            (controller?.mediaItemCount ?: 0) > 0
+        ) {
+            togglePlayPause()
+            return
+        }
+
+        val supportedList = allSurahs.filter { kidsReciter.supportsSurah(it.first) }
+        val startIndex = supportedList.indexOfFirst { it.first == startSurahId }.coerceAtLeast(0)
+        val startEntry = supportedList.getOrNull(startIndex) ?: return
+        val reqId = playbackRequestSeq.incrementAndGet()
+
+        QuranAudioPrefetcher.cancelAll()
+        PlaybackSharedState.set(
+            AudioPlaybackState(
+                isPlaying = false,
+                isLoading = true,
+                currentSurahId = startEntry.first,
+                currentSurahName = startEntry.second,
+                currentAyahNumber = null,
+                currentGlobalNumber = null,
+                currentPage = null,
+                reciter = current.reciter,
+                currentReciterName = kidsReciter.displayName,
+                currentStyleLabel = kidsReciter.style.shortLabelAr,
+                isKidsMode = true,
+                activeKidsReciterId = kidsReciter.id,
+                isFullSurahMode = true,
+                repeatTarget = 1,
+                errorMessage = null
+            )
+        )
+
+        val currentUrl = kidsReciter.fullSurahAudioUrl(startEntry.first)
+        val upcomingUrls = supportedList.drop(startIndex + 1).take(2).mapNotNull { kidsReciter.fullSurahAudioUrl(it.first) }
+        if (upcomingUrls.isNotEmpty()) {
+            QuranAudioPrefetcher.prefetchWindow(appContext, upcomingUrls, excludeUrl = currentUrl)
+        }
+
+        scope.launch {
+            val mediaItems = withContext(Dispatchers.Default) {
+                supportedList.mapNotNull { (sId, sName) ->
+                    val url = kidsReciter.fullSurahAudioUrl(sId) ?: return@mapNotNull null
+                    buildFullSurahMediaItem(url, sId, sName, kidsReciter)
+                }
+            }
+            if (reqId != playbackRequestSeq.get()) return@launch
+            ensureController { mc ->
+                if (reqId != playbackRequestSeq.get()) return@ensureController
+                mc.stop()
+                mc.repeatMode = Player.REPEAT_MODE_OFF
+                mc.setMediaItems(mediaItems, startIndex, 0L)
+                mc.prepare()
+                mc.play()
+            }
+        }
+    }
+
+    private suspend fun advanceToNextSurah(currentSurahId: Int, isKidsMode: Boolean, kidsReciterId: String?) {
+        if (isKidsMode && kidsReciterId != null) {
+            val kidsReciter = KidsRecitersData.fromId(kidsReciterId)
+            val nextSurahId = kidsReciter.nextSupportedSurahAfter(currentSurahId)
+            if (nextSurahId == null) {
+                PlaybackSharedState.update { it.copy(isPlaying = false, isLoading = false) }
+                return
+            }
+            val allSurahs = withContext(Dispatchers.IO) {
+                repository.getAllSurahs().map { it.id to it.name }
+            }
+            playKidsFullSurah(nextSurahId, kidsReciter, allSurahs)
+            return
+        }
+
+        if (currentSurahId >= 114) {
+            PlaybackSharedState.update { it.copy(isPlaying = false, isLoading = false) }
+            return
+        }
+        val nextSurahId = currentSurahId + 1
+        val (surahMeta, ayahs) = withContext(Dispatchers.IO) {
+            val meta = repository.getAllSurahs().firstOrNull { it.id == nextSurahId }
+            val list = repository.getSurahAyahs(nextSurahId)
+            meta to list
+        }
+        if (surahMeta == null) return
+        playSurahFromAyah(nextSurahId, surahMeta.name, ayahs, 1, PlaybackSharedState.current().reciter)
+    }
+
+    fun togglePlayPause() {
+        val mc = controller
+        if (mc == null) {
+            val st = PlaybackSharedState.current()
+            if (!st.isKidsMode && st.currentSurahId != null && st.currentAyahNumber != null && st.currentGlobalNumber != null) {
+                playAyah(st.currentSurahId, st.currentAyahNumber, st.currentGlobalNumber, st.reciter, st.currentSurahName)
+            }
+            return
+        }
+        if (mc.isPlaying) {
+            mc.pause()
+        } else {
+            if (mc.playbackState == Player.STATE_ENDED) {
+                mc.seekTo(0, 0L)
+            } else if (mc.playbackState == Player.STATE_IDLE) {
+                mc.prepare()
+            }
+            mc.play()
         }
     }
 
     fun pause() {
-        _state.value = _state.value.copy(isPlaying = false)
-        val myGen = generation.get()
-        audioExecutor.execute {
-            if (generation.get() != myGen) return@execute
-            try {
-                mediaPlayer?.let { if (it.isPlaying) it.pause() }
-            } catch (_: Exception) {
-                // Safe ignore
-            }
-        }
+        PlaybackSharedState.update { it.copy(isPlaying = false) }
+        controller?.pause()
     }
 
     fun resume() {
-        _state.value = _state.value.copy(isPlaying = true, errorMessage = null)
-        val myGen = generation.get()
-        audioExecutor.execute {
-            if (generation.get() != myGen) return@execute
-            try {
-                mediaPlayer?.start()
-            } catch (_: Exception) {
-                stop()
+        PlaybackSharedState.update { it.copy(isPlaying = true, errorMessage = null) }
+        controller?.let { mc ->
+            if (mc.playbackState == Player.STATE_IDLE) mc.prepare()
+            mc.play()
+        }
+    }
+
+    fun nextTrack() {
+        controller?.let { mc ->
+            if (mc.hasNextMediaItem()) {
+                mc.seekToNextMediaItem()
+                mc.play()
+            } else {
+                val st = PlaybackSharedState.current()
+                val sId = st.currentSurahId ?: return@let
+                if (sId < 114) {
+                    scope.launch { advanceToNextSurah(sId, st.isKidsMode, st.activeKidsReciterId) }
+                }
             }
         }
     }
 
-    fun clearError() {
-        _state.value = _state.value.copy(errorMessage = null)
-    }
-
-    fun stop() {
-        generation.incrementAndGet()
-        _state.value = AudioPlaybackState(
-            reciter = _state.value.reciter,
-            repeatTarget = currentRepeatTarget
-        )
-        audioExecutor.execute {
-            releasePlayerInternal()
+    fun previousTrack() {
+        controller?.let { mc ->
+            if (mc.hasPreviousMediaItem()) {
+                mc.seekToPreviousMediaItem()
+                mc.play()
+            } else {
+                mc.seekTo(0L)
+                mc.play()
+            }
         }
     }
 
-    private fun releasePlayerInternal() {
-        val mp = mediaPlayer
-        mediaPlayer = null
-        if (mp != null) releaseSpecific(mp)
+    fun seekTo(positionMs: Long) {
+        controller?.seekTo(positionMs.coerceAtLeast(0L))
     }
 
-    private fun releaseSpecific(mp: MediaPlayer) {
-        try {
-            mp.reset()
-            mp.release()
-        } catch (_: Exception) {
-            // Safe ignore
+    fun clearError() {
+        PlaybackSharedState.update { it.copy(errorMessage = null) }
+    }
+
+    fun stop() {
+        playbackRequestSeq.incrementAndGet()
+        QuranAudioPrefetcher.cancelAll()
+        PlaybackSharedState.repeatCompleted = 0
+        controller?.let { mc ->
+            mc.stop()
+            mc.clearMediaItems()
+        }
+        PlaybackSharedState.set(
+            AudioPlaybackState(
+                reciter = PlaybackSharedState.current().reciter,
+                repeatTarget = PlaybackSharedState.repeatTarget
+            )
+        )
+    }
+
+    companion object {
+        fun buildAyahMediaItem(
+            url: String,
+            surahId: Int,
+            surahName: String,
+            ayahNumber: Int,
+            globalNumber: Int,
+            page: Int,
+            reciterId: String,
+            reciterName: String,
+            styleLabel: String,
+            isKidsMode: Boolean,
+            kidsReciterId: String?
+        ): MediaItem {
+            val extras = Bundle().apply {
+                putInt(QuranPlaybackService.KEY_SURAH_ID, surahId)
+                putString(QuranPlaybackService.KEY_SURAH_NAME, surahName)
+                putInt(QuranPlaybackService.KEY_AYAH_NUMBER, ayahNumber)
+                putInt(QuranPlaybackService.KEY_GLOBAL_NUMBER, globalNumber)
+                putInt(QuranPlaybackService.KEY_PAGE, page)
+                putString(QuranPlaybackService.KEY_RECITER_ID, reciterId)
+                putString(QuranPlaybackService.KEY_RECITER_NAME, reciterName)
+                putString(QuranPlaybackService.KEY_STYLE_LABEL, styleLabel)
+                putBoolean(QuranPlaybackService.KEY_IS_KIDS_MODE, isKidsMode)
+                putString(QuranPlaybackService.KEY_KIDS_RECITER_ID, kidsReciterId)
+                putBoolean(QuranPlaybackService.KEY_IS_FULL_SURAH, false)
+            }
+            val displayTitle = "$surahName • آية ${ArabicNormalizer.toArabicDigits(ayahNumber)}"
+            val metadata = MediaMetadata.Builder()
+                .setTitle(displayTitle)
+                .setArtist("$reciterName ($styleLabel)")
+                .setAlbumTitle("تدبر • تلاوات الشيوخ")
+                .setExtras(extras)
+                .build()
+
+            return MediaItem.Builder()
+                .setMediaId("${reciterId}_${surahId}_$ayahNumber")
+                .setUri(Uri.parse(url))
+                .setMimeType(MimeTypes.AUDIO_MPEG)
+                .setRequestMetadata(
+                    MediaItem.RequestMetadata.Builder()
+                        .setMediaUri(Uri.parse(url))
+                        .build()
+                )
+                .setCustomCacheKey(url)
+                .setMediaMetadata(metadata)
+                .build()
+        }
+
+        fun buildFullSurahMediaItem(
+            url: String,
+            surahId: Int,
+            surahName: String,
+            kidsReciter: KidsReciter
+        ): MediaItem {
+            val extras = Bundle().apply {
+                putInt(QuranPlaybackService.KEY_SURAH_ID, surahId)
+                putString(QuranPlaybackService.KEY_SURAH_NAME, surahName)
+                putString(QuranPlaybackService.KEY_RECITER_ID, kidsReciter.id)
+                putString(QuranPlaybackService.KEY_RECITER_NAME, kidsReciter.displayName)
+                putString(QuranPlaybackService.KEY_STYLE_LABEL, kidsReciter.style.shortLabelAr)
+                putBoolean(QuranPlaybackService.KEY_IS_KIDS_MODE, true)
+                putString(QuranPlaybackService.KEY_KIDS_RECITER_ID, kidsReciter.id)
+                putBoolean(QuranPlaybackService.KEY_IS_FULL_SURAH, true)
+            }
+            val metadata = MediaMetadata.Builder()
+                .setTitle(surahName)
+                .setArtist("${kidsReciter.displayName} • ${kidsReciter.styleBadgeAr}")
+                .setAlbumTitle("تدبر • أصوات الأطفال")
+                .setExtras(extras)
+                .build()
+
+            return MediaItem.Builder()
+                .setMediaId("${kidsReciter.id}_surah_$surahId")
+                .setUri(Uri.parse(url))
+                .setMimeType(MimeTypes.AUDIO_MPEG)
+                .setCustomCacheKey(url)
+                .setMediaMetadata(metadata)
+                .build()
         }
     }
 }

@@ -63,6 +63,7 @@ fun SettingsScreen(
     prefs: AppPreferencesState,
     onToggleDarkMode: (Boolean) -> Unit,
     onFontSizeChange: (Float) -> Unit,
+    onSelectRecitationStyle: (com.example.data.model.RecitationStyle) -> Unit,
     onSelectReciter: (Reciter) -> Unit,
     onTogglePrayerNotifications: (Boolean) -> Unit,
     onSelectCalculationMethod: (CalculationMethod) -> Unit,
@@ -162,10 +163,21 @@ fun SettingsScreen(
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = GoldPrimary)
-                            Text("القارئ الافتراضي", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("نوع التلاوة والقارئ الافتراضي", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         }
                         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Reciter.entries.forEach { reciter ->
+                            com.example.data.model.RecitationStyle.entries.forEach { style ->
+                                FilterChip(
+                                    selected = prefs.selectedRecitationStyle == style,
+                                    onClick = { onSelectRecitationStyle(style) },
+                                    label = { Text(style.labelAr, fontWeight = FontWeight.Bold) },
+                                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = GoldPrimary, selectedLabelColor = EmeraldDeep),
+                                    modifier = Modifier.height(48.dp).testTag("settings_style_${style.id}")
+                                )
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Reciter.byStyle(prefs.selectedRecitationStyle).forEach { reciter ->
                                 FilterChip(
                                     selected = prefs.selectedReciter == reciter,
                                     onClick = { onSelectReciter(reciter) },

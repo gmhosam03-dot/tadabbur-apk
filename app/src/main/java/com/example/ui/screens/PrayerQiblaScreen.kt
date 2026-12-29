@@ -73,6 +73,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -113,6 +114,15 @@ import kotlinx.coroutines.flow.StateFlow
 import com.example.ui.theme.EmeraldDarkBg
 import com.example.ui.theme.EmeraldDeep
 import com.example.ui.theme.EmeraldMid
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Stop
+import com.example.notifications.AdhanPlaybackService
+import com.example.notifications.AdhanSequence
+import com.example.notifications.NotificationScheduler
 import com.example.ui.theme.GoldBright
 import com.example.ui.theme.GoldPrimary
 import java.util.TimeZone
@@ -131,10 +141,15 @@ fun PrayerQiblaScreen(
     onTogglePrayerNotifications: (Boolean) -> Unit,
     onSelectCity: (CityPreset) -> Unit,
     onApplyGps: (Double, Double, (String) -> Unit) -> Unit,
+    onPrayerRollover: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val adhanState by AdhanSequence.state.collectAsStateWithLifecycle()
+    val canExactAlarm = remember(prefs.prayerNotificationsEnabled) {
+        NotificationScheduler.canScheduleExactAlarms(context)
+    }
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) } // 0 = Times, 1 = Qibla
     var showCityPicker by remember { mutableStateOf(false) }
     var locationMessage by remember { mutableStateOf<String?>(null) }
@@ -182,6 +197,47 @@ fun PrayerQiblaScreen(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         onTogglePrayerNotifications(granted)
+    }
+
+    // Auto-detect GPS when opening the Prayer screen (once per screen visit, non-blocking).
+    // If permission is already granted and location moved > 15 km, auto-update silently.
+    // If GPS is off or denied, stay smoothly on the saved manual city with no freeze/error.
+    var autoPromptedGps by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val hasFine = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasFine || hasCoarse) {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            val gpsEnabled = runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
+            val netEnabled = runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)
+            if (gpsEnabled || netEnabled) {
+                val coords = fetchCurrentOrLastLocation(context)
+                if (coords != null) {
+                    val distKm = PrayerTimeCalculator.calculateDistanceKm(
+                        prefs.latitude, prefs.longitude, coords.first, coords.second
+                    )
+                    if (distKm > 15.0) {
+                        onApplyGps(coords.first, coords.second) { msg ->
+                            locationMessage = msg
+                        }
+                    }
+                }
+            }
+        } else if (!autoPromptedGps) {
+            autoPromptedGps = true
+            locationLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        }
     }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -375,7 +431,8 @@ fun PrayerQiblaScreen(
                                     nowMillisFlow = nowMillisFlow,
                                     style = MaterialTheme.typography.headlineLarge,
                                     fontSize = 36.sp,
-                                    color = Color.White
+                                    color = Color.White,
+                                    onReachedZero = onPrayerRollover
                                 )
                                 Text(
                                     text = "الساعة ${PrayerTimeCalculator.formatTimeAr(schedule.nextPrayer.timeMillis, tz)}",
@@ -450,7 +507,7 @@ fun PrayerQiblaScreen(
                         }
                     }
 
-                    // Adhan Notifications Toggle
+                    // Adhan Notifications Toggle + Exact 3-stage Test/Stop Controls
                     item {
                         Card(
                             modifier = Modifier.fillMaxWidth(),
@@ -458,52 +515,147 @@ fun PrayerQiblaScreen(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Row(
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.weight(1f)
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Icon(
-                                        imageVector = if (prefs.prayerNotificationsEnabled) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
-                                        contentDescription = null,
-                                        tint = if (prefs.prayerNotificationsEnabled) GoldPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Column {
-                                        Text(
-                                            text = "تنبيه الأذان",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (prefs.prayerNotificationsEnabled) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
+                                            contentDescription = null,
+                                            tint = if (prefs.prayerNotificationsEnabled) GoldPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                        Column {
+                                            Text(
+                                                text = "الأذان الكامل عند كل صلاة",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "الإعلان ثم الأذان الكامل ثم دعاء ما بعد الأذان",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Switch(
+                                        checked = prefs.prayerNotificationsEnabled,
+                                        onCheckedChange = { enable ->
+                                            if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                                ContextCompat.checkSelfPermission(
+                                                    context, Manifest.permission.POST_NOTIFICATIONS
+                                                ) != PackageManager.PERMISSION_GRANTED
+                                            ) {
+                                                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            } else {
+                                                onTogglePrayerNotifications(enable)
+                                            }
+                                        },
+                                        colors = SwitchDefaults.colors(checkedTrackColor = EmeraldDeep, checkedThumbColor = GoldBright),
+                                        modifier = Modifier.testTag("prayer_notif_switch")
+                                    )
+                                }
+
+                                if (prefs.prayerNotificationsEnabled && !canExactAlarm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val settingsIntent = Intent(
+                                                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                                Uri.parse("package:${context.packageName}")
+                                            )
+                                            runCatching { context.startActivity(settingsIntent) }
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, GoldPrimary),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("prayer_exact_alarm_button")
+                                    ) {
                                         Text(
-                                            text = "إشعار عند دخول وقت كل صلاة",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            text = "تفعيل التنبيه الدقيق في موعد الأذان",
+                                            color = GoldPrimary,
+                                            fontWeight = FontWeight.Bold
                                         )
                                     }
                                 }
-                                Switch(
-                                    checked = prefs.prayerNotificationsEnabled,
-                                    onCheckedChange = { enable ->
-                                        if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                            ContextCompat.checkSelfPermission(
-                                                context, Manifest.permission.POST_NOTIFICATIONS
-                                            ) != PackageManager.PERMISSION_GRANTED
-                                        ) {
-                                            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                        } else {
-                                            onTogglePrayerNotifications(enable)
-                                        }
-                                    },
-                                    colors = SwitchDefaults.colors(checkedTrackColor = EmeraldDeep, checkedThumbColor = GoldBright),
-                                    modifier = Modifier.testTag("prayer_notif_switch")
-                                )
+
+                                if (adhanState.isActive) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = EmeraldDeep,
+                                        border = BorderStroke(1.dp, GoldPrimary),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "جاري الآن: ${adhanState.stageLabelAr}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = GoldBright,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                        )
+                                    }
+                                    Button(
+                                        onClick = {
+                                            context.startService(AdhanPlaybackService.stopIntent(context))
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.error,
+                                            contentColor = Color.White
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("prayer_stop_adhan_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.size(8.dp))
+                                        Text("إيقاف الأذان", fontWeight = FontWeight.Bold)
+                                    }
+                                } else {
+                                    val testPrayerId = schedule.nextPrayer.id
+                                        .takeIf { AdhanSequence.isObligatoryPrayer(it) } ?: "fajr"
+                                    val testPrayerName = AdhanSequence.prayerNameAr(testPrayerId)
+                                    OutlinedButton(
+                                        onClick = {
+                                            ContextCompat.startForegroundService(
+                                                context,
+                                                AdhanPlaybackService.startIntent(context, testPrayerId)
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.8f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("prayer_test_adhan_button")
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.PlayArrow,
+                                            contentDescription = null,
+                                            tint = GoldPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.size(8.dp))
+                                        Text(
+                                            text = "تجربة الأذان الكامل ($testPrayerName)",
+                                            color = GoldPrimary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

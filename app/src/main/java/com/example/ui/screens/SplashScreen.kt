@@ -69,28 +69,28 @@ fun SplashScreen(onFinished: () -> Unit) {
         }
     }
 
-    // Smooth, calm parallel animation strictly within 1.65s max (does not block background loading)
+    // Fast, calm parallel entrance strictly under 1 second (never blocks app loading)
     LaunchedEffect(Unit) {
         launch {
             contentAlpha.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
             )
         }
         launch {
             contentScale.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing)
             )
         }
         launch {
-            delay(220L)
+            delay(100L)
             ayahAlpha.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
             )
         }
-        delay(1650L)
+        delay(850L)
         finishOnce()
     }
 

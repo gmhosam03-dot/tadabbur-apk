@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * Isolated leaf composable so the 1-second prayer countdown tick ONLY recomposes
  * this single Text node rather than the entire screen or root scaffold.
+ * Invokes [onReachedZero] once per target timestamp so the next prayer rolls over immediately.
  */
 @Composable
 fun LivePrayerCountdownText(
@@ -24,10 +26,19 @@ fun LivePrayerCountdownText(
     color: Color,
     fontSize: TextUnit = TextUnit.Unspecified,
     fontWeight: FontWeight? = null,
+    onReachedZero: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val nowMillis by nowMillisFlow.collectAsStateWithLifecycle()
-    val remaining = (targetTimeMillis - nowMillis).coerceAtLeast(0L)
+    val rawRemaining = targetTimeMillis - nowMillis
+    val remaining = rawRemaining.coerceAtLeast(0L)
+
+    LaunchedEffect(targetTimeMillis, rawRemaining <= 0L) {
+        if (rawRemaining <= 0L) {
+            onReachedZero?.invoke()
+        }
+    }
+
     Text(
         text = PrayerTimeCalculator.formatCountdownAr(remaining),
         style = style,

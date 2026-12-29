@@ -19,8 +19,11 @@ import com.example.data.model.HijriDateInfo
 import com.example.data.model.JuzInfo
 import com.example.data.model.MushafPageData
 import com.example.data.model.MushafPageInfo
+import com.example.data.model.KidsReciter
+import com.example.data.model.KidsRecitersData
 import com.example.data.model.PrayerSchedule
 import com.example.data.model.QuranSearchResult
+import com.example.data.model.RecitationStyle
 import com.example.data.model.Reciter
 import com.example.data.model.SurahMeta
 import com.example.data.model.ZekrCategory
@@ -150,6 +153,8 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
         }
     }.distinctUntilChanged()
 
+    private val _prayerRolloverTick = MutableStateFlow(0)
+
     private val locationKeyFlow = preferences
         .map { Triple(it.latitude, it.longitude, it.calculationMethod to it.timeZoneId) }
         .distinctUntilChanged()
@@ -173,7 +178,11 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
         .map { list -> list.filter { it.fasted }.map { it.ramadanDay }.toSet() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
-    val prayerSchedule: StateFlow<PrayerSchedule> = combine(locationKeyFlow, minuteBucket) { loc, _ ->
+    val prayerSchedule: StateFlow<PrayerSchedule> = combine(
+        locationKeyFlow,
+        minuteBucket,
+        _prayerRolloverTick
+    ) { loc, _, _ ->
         val (lat, lng, methodAndTz) = loc
         val (method, tzId) = methodAndTz
         PrayerTimeCalculator.calculateSchedule(
@@ -226,23 +235,22 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
-        // Auto-advance ayah-by-ayah recitation seamlessly across the surah
-        audioPlayer.setOnTrackCompletedListener { surahId, completedAyahNum ->
-            viewModelScope.launch {
-                val ayahs = repo.getSurahAyahs(surahId)
-                val next = ayahs.firstOrNull { it.numberInSurah == completedAyahNum + 1 }
-                if (next != null) {
-                    _activeMushafPage.value = next.page.coerceIn(1, 604)
-                    audioPlayer.playAyah(
-                        surahId = surahId,
-                        ayahNumber = next.numberInSurah,
-                        globalNumber = next.globalNumber,
-                        reciter = preferences.value.selectedReciter,
-                        repeatTarget = preferences.value.audioRepeatCount
-                    )
+        // Keep active Mushaf page synced when background audio moves to a new ayah/page
+        viewModelScope.launch {
+            audioState
+                .map { it.currentPage }
+                .distinctUntilChanged()
+                .collect { page ->
+                    val st = audioState.value
+                    if (page != null && st.isPlaying && !st.isFullSurahMode) {
+                        _activeMushafPage.value = page.coerceIn(1, 604)
+                    }
                 }
-            }
         }
+    }
+
+    fun refreshPrayerSchedule() {
+        _prayerRolloverTick.value += 1
     }
 
     fun ensureDivisionsLoaded() {
@@ -264,16 +272,21 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun openSurah(surahId: Int, targetAyahNumber: Int = 1) {
+    fun openSurah(surahId: Int, targetAyahNumber: Int = 1, autoPlay: Boolean = true) {
+        val safeAyah = targetAyahNumber.coerceAtLeast(1)
+        _highlightedAyahKey.value = if (safeAyah > 1) surahId to safeAyah else null
+        _isLoadingReader.value = false
         viewModelScope.launch {
-            _isLoadingReader.value = true
-            _highlightedAyahKey.value = if (targetAyahNumber > 1) surahId to targetAyahNumber else null
-            ensureDivisionsLoaded()
-            val page = repo.getPageForAyah(surahId, targetAyahNumber)
+            val page = withContext(Dispatchers.IO) {
+                if (_surahs.value.isEmpty()) _surahs.value = repo.getAllSurahs()
+                repo.getPageForAyah(surahId, safeAyah)
+            }
             _activeMushafPage.value = page
-            _isLoadingReader.value = false
             // Warm neighbors quietly in background after showing the page
             onMushafPageChanged(page)
+        }
+        if (autoPlay) {
+            startSurahPlayback(surahId = surahId, startAyahNumber = safeAyah)
         }
     }
 
@@ -354,29 +367,61 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun startSurahPlayback(
+        surahId: Int,
+        startAyahNumber: Int,
+        reciter: Reciter = preferences.value.selectedReciter
+    ) {
+        val safeSurahId = surahId.coerceIn(1, 114)
+        val safeAyah = startAyahNumber.coerceAtLeast(1)
+        viewModelScope.launch {
+            val (surahName, ayahs) = withContext(Dispatchers.IO) {
+                val list = if (_surahs.value.isNotEmpty()) _surahs.value else repo.getAllSurahs()
+                if (_surahs.value.isEmpty()) _surahs.value = list
+                val name = list.firstOrNull { it.id == safeSurahId }?.name.orEmpty()
+                name to repo.getSurahAyahs(safeSurahId)
+            }
+            if (ayahs.isNotEmpty()) {
+                val clampedAyah = safeAyah.coerceIn(1, ayahs.size)
+                audioPlayer.playSurahFromAyah(
+                    surahId = safeSurahId,
+                    surahName = surahName,
+                    ayahs = ayahs,
+                    startAyahNumber = clampedAyah,
+                    reciter = reciter,
+                    repeatTarget = preferences.value.audioRepeatCount
+                )
+            }
+        }
+    }
+
     fun playOrToggleAyah(surahId: Int, ayah: AyahItem) {
-        audioPlayer.playAyah(
+        val current = audioState.value
+        if (!current.isKidsMode &&
+            current.currentSurahId == surahId &&
+            current.currentAyahNumber == ayah.numberInSurah &&
+            current.reciter == preferences.value.selectedReciter
+        ) {
+            audioPlayer.togglePlayPause()
+            return
+        }
+        startSurahPlayback(
             surahId = surahId,
-            ayahNumber = ayah.numberInSurah,
-            globalNumber = ayah.globalNumber,
-            reciter = preferences.value.selectedReciter,
-            repeatTarget = preferences.value.audioRepeatCount
+            startAyahNumber = ayah.numberInSurah,
+            reciter = preferences.value.selectedReciter
         )
     }
 
     fun playOrToggleCurrentAudio() {
         val st = audioState.value
-        val sId = st.currentSurahId ?: return
-        val gNum = st.currentGlobalNumber ?: return
-        val aNum = st.currentAyahNumber ?: 1
-        audioPlayer.playAyah(
-            surahId = sId,
-            ayahNumber = aNum,
-            globalNumber = gNum,
-            reciter = preferences.value.selectedReciter,
-            repeatTarget = preferences.value.audioRepeatCount
-        )
+        if (st.currentSurahId != null) {
+            audioPlayer.togglePlayPause()
+        }
     }
+
+    fun nextAudioTrack() = audioPlayer.nextTrack()
+    fun previousAudioTrack() = audioPlayer.previousTrack()
+    fun seekAudioTo(positionMs: Long) = audioPlayer.seekTo(positionMs)
 
     fun setAudioRepeat(repeatCount: Int) {
         viewModelScope.launch {
@@ -385,21 +430,112 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setRecitationStyle(style: RecitationStyle) {
+        viewModelScope.launch {
+            prefsRepo.setRecitationStyle(style)
+            val currentReciter = preferences.value.selectedReciter
+            val targetReciter = if (currentReciter.style == style) {
+                currentReciter
+            } else {
+                Reciter.byStyle(style).firstOrNull() ?: Reciter.ALAFASY
+            }
+            setReciter(targetReciter)
+        }
+    }
+
     fun setReciter(reciter: Reciter) {
         viewModelScope.launch {
             prefsRepo.setReciter(reciter)
             val currentAudio = audioState.value
-            if (currentAudio.isPlaying && currentAudio.currentSurahId != null &&
-                currentAudio.currentAyahNumber != null && currentAudio.currentGlobalNumber != null
-            ) {
-                audioPlayer.playAyah(
-                    surahId = currentAudio.currentSurahId,
-                    ayahNumber = currentAudio.currentAyahNumber,
-                    globalNumber = currentAudio.currentGlobalNumber,
+            val targetSurahId = if (!currentAudio.isKidsMode && currentAudio.currentSurahId != null) {
+                currentAudio.currentSurahId
+            } else {
+                preferences.value.lastSurahId.coerceIn(1, 114)
+            }
+            val targetAyah = if (!currentAudio.isKidsMode && currentAudio.currentSurahId != null) {
+                (currentAudio.currentAyahNumber ?: 1).coerceAtLeast(1)
+            } else {
+                preferences.value.lastAyahNumber.coerceAtLeast(1)
+            }
+            startSurahPlayback(
+                surahId = targetSurahId,
+                startAyahNumber = targetAyah,
+                reciter = reciter
+            )
+        }
+    }
+
+    fun playSheikhSurah(reciter: Reciter, surahId: Int, surahName: String) {
+        viewModelScope.launch {
+            prefsRepo.setReciter(reciter)
+            prefsRepo.setRecitationStyle(reciter.style)
+            val safeSurahId = surahId.coerceIn(1, 114)
+            val (resolvedName, ayahs) = withContext(Dispatchers.IO) {
+                val list = if (_surahs.value.isNotEmpty()) _surahs.value else repo.getAllSurahs()
+                if (_surahs.value.isEmpty()) _surahs.value = list
+                val name = surahName.ifBlank { list.firstOrNull { it.id == safeSurahId }?.name.orEmpty() }
+                name to repo.getSurahAyahs(safeSurahId)
+            }
+            if (ayahs.isNotEmpty()) {
+                audioPlayer.playSurahFromAyah(
+                    surahId = safeSurahId,
+                    surahName = resolvedName,
+                    ayahs = ayahs,
+                    startAyahNumber = 1,
                     reciter = reciter,
                     repeatTarget = preferences.value.audioRepeatCount
                 )
             }
+        }
+    }
+
+    fun setKidsStyle(style: RecitationStyle) {
+        viewModelScope.launch {
+            prefsRepo.setKidsStyle(style)
+            val currentId = preferences.value.selectedKidsReciterId
+            val current = KidsRecitersData.fromId(currentId)
+            if (current.style != style) {
+                val fallback = KidsRecitersData.byStyle(style).firstOrNull()
+                if (fallback != null) {
+                    setKidsReciterId(fallback.id)
+                }
+            }
+        }
+    }
+
+    fun setKidsReciterId(reciterId: String) {
+        val reciter = KidsRecitersData.fromId(reciterId)
+        val currentAudio = audioState.value
+        val candidateSurah = if (currentAudio.isKidsMode && currentAudio.currentSurahId != null &&
+            reciter.supportsSurah(currentAudio.currentSurahId)
+        ) {
+            currentAudio.currentSurahId
+        } else {
+            reciter.firstSupportedSurahId()
+        }
+        val knownName = _surahs.value.firstOrNull { it.id == candidateSurah }?.name.orEmpty()
+        playKidsSurah(reciter, candidateSurah, knownName)
+    }
+
+    fun playKidsSurah(kidsReciter: KidsReciter, surahId: Int, surahName: String) {
+        val targetSurahId = if (kidsReciter.supportsSurah(surahId)) {
+            surahId
+        } else {
+            kidsReciter.firstSupportedSurahId()
+        }
+        viewModelScope.launch {
+            prefsRepo.setKidsReciterId(kidsReciter.id)
+            prefsRepo.setKidsStyle(kidsReciter.style)
+            val allList = withContext(Dispatchers.IO) {
+                val list = if (_surahs.value.isNotEmpty()) _surahs.value else repo.getAllSurahs()
+                if (_surahs.value.isEmpty()) _surahs.value = list
+                list
+            }
+            audioPlayer.playKidsFullSurah(
+                startSurahId = targetSurahId,
+                kidsReciter = kidsReciter,
+                allSurahs = allList.map { it.id to it.name }
+            )
         }
     }
 
@@ -641,6 +777,6 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         super.onCleared()
-        audioPlayer.stop()
+        // Keep QuranPlaybackService playing cleanly when the UI/ViewModel clears.
     }
 }

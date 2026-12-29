@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.model.CalculationMethod
 import com.example.data.model.DuaCategory
+import com.example.data.model.KidsRecitersData
+import com.example.data.model.RecitationStyle
 import com.example.data.model.Reciter
 import com.example.data.model.ZekrCategory
 import com.example.data.staticdata.AzkarData
@@ -14,6 +16,9 @@ import com.example.data.staticdata.NamesOfAllahData
 import com.example.data.staticdata.SeeraAndEventsData
 import com.example.domain.ArabicNormalizer
 import com.example.domain.PrayerTimeCalculator
+import com.example.notifications.AdhanSequence
+import com.example.notifications.AdhanStage
+import com.example.notifications.NotificationScheduler
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -22,6 +27,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.Calendar
 import java.util.TimeZone
 
 @RunWith(RobolectricTestRunner::class)
@@ -117,7 +123,47 @@ class TadabborVerificationTest {
         assertEquals("بسم الله الرحمن الرحيم", ArabicNormalizer.normalize("بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ"))
         assertEquals("١٤٤٨", ArabicNormalizer.toArabicDigits(1448))
         assertEquals(99, NamesOfAllahData.all.size)
-        assertEquals(6, Reciter.entries.size)
+        assertEquals(18, Reciter.entries.size)
+        assertEquals(7, KidsRecitersData.all.size)
+        assertEquals(7, KidsRecitersData.byStyle(null).size)
+        for (style in RecitationStyle.entries) {
+            assertTrue("No adult reciters for $style", Reciter.byStyle(style).isNotEmpty())
+            assertTrue("No kids reciters for $style", KidsRecitersData.byStyle(style).isNotEmpty())
+        }
+        assertTrue(Reciter.ALAFASY.audioUrl(1, 1).endsWith("/Alafasy_128kbps/001001.mp3"))
+        assertTrue(KidsRecitersData.all.all { it.supportsSurah(114) })
+        // STRICT separation: ZERO adult sheikhs inside KidsRecitersData, ZERO Urdu/English/Walk/TTS
+        val adultSheikhMarkers = listOf("منشاوي", "حصري", "معيقلي", "طنيجي", "أيمن", "سويد", "صابر", "عبدالبارئ", "موسى", "عزازي", "عفاسي", "دوسري")
+        val sheikhIds = Reciter.entries.map { it.id }.toSet()
+        KidsRecitersData.all.forEach { child ->
+            assertTrue("Child ID collides with Sheikh ID: ${child.id}", child.id !in sheikhIds)
+            adultSheikhMarkers.forEach { marker ->
+                assertTrue("Adult sheikh '$marker' found in Kids section: ${child.displayName}", !child.displayName.contains(marker))
+            }
+            val base = child.fullSurahBaseUrl.orEmpty() + child.everyAyahFolder.orEmpty()
+            assertTrue("Disallowed Urdu TahaAlJunaid URL in ${child.id}", !base.contains("TahaAlJunaid", ignoreCase = true))
+            assertTrue("Disallowed English URL in ${child.id}", !base.contains("english", ignoreCase = true))
+            assertTrue("Disallowed Walk translation in ${child.id}", !base.contains("Walk", ignoreCase = true))
+            assertTrue("Empty surah set for ${child.id}", child.availableSurahIds.isNotEmpty())
+            assertTrue("Kids reciter must be full-surah child recording: ${child.id}", !child.isAyahByAyah)
+            val first = child.firstSupportedSurahId()
+            assertTrue(child.supportsSurah(first))
+            val next = child.nextSupportedSurahAfter(first)
+            if (next != null) {
+                assertTrue("Next surah $next not supported for ${child.id}", child.supportsSurah(next))
+            }
+        }
+        assertEquals(
+            "https://archive.org/download/muhammad_taha_aljunaid/",
+            KidsRecitersData.fromId("kids.taha_junaid_pure").fullSurahBaseUrl
+        )
+        assertEquals(114, KidsRecitersData.fromId("kids.ahmad_misbahi").availableSurahIds.size)
+        assertEquals(65, KidsRecitersData.fromId("kids.taha_junaid_pure").availableSurahIds.size)
+        assertEquals(63, KidsRecitersData.fromId("kids.muhammad_barrak").availableSurahIds.size)
+        assertEquals(49, KidsRecitersData.fromId("kids.yousef_kalo").availableSurahIds.size)
+        assertEquals(38, KidsRecitersData.fromId("kids.melbes_bariqi").availableSurahIds.size)
+        assertEquals(37, KidsRecitersData.fromId("kids.hassan_haidar").availableSurahIds.size)
+        assertEquals(32, KidsRecitersData.fromId("kids.ahmad_saud").availableSurahIds.size)
         assertEquals(10, SeeraAndEventsData.seeraChapters.size)
         assertTrue(SeeraAndEventsData.islamicEvents.size >= 10)
 
@@ -169,6 +215,128 @@ class TadabborVerificationTest {
         assertEquals(6, dubaiTimes.size)
         for (i in 0 until dubaiTimes.size - 1) {
             assertTrue(dubaiTimes[i].timeMillis < dubaiTimes[i + 1].timeMillis)
+        }
+    }
+
+    @Test
+    fun winterAndSummerPrayerTimes_matchOfficialTimetablesWithinTwoMinutes() {
+        fun assertHmNear(millis: Long, tz: TimeZone, expectedH: Int, expectedM: Int, label: String) {
+            val cal = Calendar.getInstance(tz).apply { timeInMillis = millis }
+            val actualMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+            val expectedMin = expectedH * 60 + expectedM
+            val diff = kotlin.math.abs(actualMin - expectedMin)
+            assertTrue(
+                "$label expected ${expectedH}:${expectedM.toString().padStart(2, '0')} got ${cal.get(Calendar.HOUR_OF_DAY)}:${cal.get(Calendar.MINUTE).toString().padStart(2, '0')} (diff=${diff}m)",
+                diff <= 2
+            )
+        }
+
+        val cairoTz = TimeZone.getTimeZone("Africa/Cairo")
+        val riyadhTz = TimeZone.getTimeZone("Asia/Riyadh")
+        val dubaiTz = TimeZone.getTimeZone("Asia/Dubai")
+
+        // Dec 28, 2026 — Cairo (EGAS, winter UTC+2)
+        val cairoWinter = PrayerTimeCalculator.calculateForDate(2026, 12, 28, 30.0444, 31.2357, CalculationMethod.EGYPT, cairoTz)
+        assertHmNear(cairoWinter[0].timeMillis, cairoTz, 5, 17, "Cairo Winter Fajr")
+        assertHmNear(cairoWinter[1].timeMillis, cairoTz, 6, 50, "Cairo Winter Sunrise")
+        assertHmNear(cairoWinter[2].timeMillis, cairoTz, 11, 57, "Cairo Winter Dhuhr")
+        assertHmNear(cairoWinter[3].timeMillis, cairoTz, 14, 45, "Cairo Winter Asr")
+        assertHmNear(cairoWinter[4].timeMillis, cairoTz, 17, 3, "Cairo Winter Maghrib")
+        assertHmNear(cairoWinter[5].timeMillis, cairoTz, 18, 26, "Cairo Winter Isha")
+
+        // Dec 28, 2026 — Alexandria (EGAS, winter UTC+2)
+        val alexWinter = PrayerTimeCalculator.calculateForDate(2026, 12, 28, 31.2001, 29.9187, CalculationMethod.EGYPT, cairoTz)
+        assertHmNear(alexWinter[0].timeMillis, cairoTz, 5, 24, "Alex Winter Fajr")
+        assertHmNear(alexWinter[1].timeMillis, cairoTz, 6, 58, "Alex Winter Sunrise")
+        assertHmNear(alexWinter[2].timeMillis, cairoTz, 12, 2, "Alex Winter Dhuhr")
+        assertHmNear(alexWinter[3].timeMillis, cairoTz, 14, 48, "Alex Winter Asr")
+        assertHmNear(alexWinter[4].timeMillis, cairoTz, 17, 6, "Alex Winter Maghrib")
+        assertHmNear(alexWinter[5].timeMillis, cairoTz, 18, 30, "Alex Winter Isha")
+
+        // Dec 28, 2026 — Makkah (Umm al-Qura, UTC+3)
+        val makkahWinter = PrayerTimeCalculator.calculateForDate(2026, 12, 28, 21.4225, 39.8262, CalculationMethod.UMM_AL_QURA, riyadhTz)
+        assertHmNear(makkahWinter[0].timeMillis, riyadhTz, 5, 36, "Makkah Winter Fajr")
+        assertHmNear(makkahWinter[1].timeMillis, riyadhTz, 6, 57, "Makkah Winter Sunrise")
+        assertHmNear(makkahWinter[2].timeMillis, riyadhTz, 12, 22, "Makkah Winter Dhuhr")
+        assertHmNear(makkahWinter[3].timeMillis, riyadhTz, 15, 26, "Makkah Winter Asr")
+        assertHmNear(makkahWinter[4].timeMillis, riyadhTz, 17, 48, "Makkah Winter Maghrib")
+        assertHmNear(makkahWinter[5].timeMillis, riyadhTz, 19, 18, "Makkah Winter Isha")
+
+        // Dec 28, 2026 — Dubai (UAE Awqaf 18.2/18.2, UTC+4)
+        val dubaiWinter = PrayerTimeCalculator.calculateForDate(2026, 12, 28, 25.2048, 55.2708, CalculationMethod.UAE, dubaiTz)
+        assertHmNear(dubaiWinter[0].timeMillis, dubaiTz, 5, 40, "Dubai Winter Fajr")
+        assertHmNear(dubaiWinter[1].timeMillis, dubaiTz, 7, 0, "Dubai Winter Sunrise")
+        assertHmNear(dubaiWinter[2].timeMillis, dubaiTz, 12, 23, "Dubai Winter Dhuhr")
+        assertHmNear(dubaiWinter[3].timeMillis, dubaiTz, 15, 21, "Dubai Winter Asr")
+        assertHmNear(dubaiWinter[4].timeMillis, dubaiTz, 17, 41, "Dubai Winter Maghrib")
+        assertHmNear(dubaiWinter[5].timeMillis, dubaiTz, 19, 0, "Dubai Winter Isha")
+
+        // June 21, 2026 — Cairo DST check (UTC+3 automatically from TimeZone)
+        val cairoSummer = PrayerTimeCalculator.calculateForDate(2026, 6, 21, 30.0444, 31.2357, CalculationMethod.EGYPT, cairoTz)
+        assertHmNear(cairoSummer[0].timeMillis, cairoTz, 4, 8, "Cairo Summer DST Fajr")
+        assertHmNear(cairoSummer[2].timeMillis, cairoTz, 12, 57, "Cairo Summer DST Dhuhr")
+        assertHmNear(cairoSummer[4].timeMillis, cairoTz, 19, 59, "Cairo Summer DST Maghrib")
+    }
+
+    @Test
+    fun adhanSequenceAndScheduling_followExactThreeStageOrder() {
+        // Exact required Arabic announcement strings for all 5 obligatory prayers
+        assertEquals("حان الآن وقت أذان الفجر", AdhanSequence.announcementText("fajr"))
+        assertEquals("حان الآن وقت أذان الظهر", AdhanSequence.announcementText("dhuhr"))
+        assertEquals("حان الآن وقت أذان العصر", AdhanSequence.announcementText("asr"))
+        assertEquals("حان الآن وقت أذان المغرب", AdhanSequence.announcementText("maghrib"))
+        assertEquals("حان الآن وقت أذان العشاء", AdhanSequence.announcementText("isha"))
+
+        // Exact required post-Adhan dua string
+        assertEquals(
+            "اللهم رب هذه الدعوة التامة والصلاة القائمة آت محمداً الوسيلة والفضيلة وابعثه مقاماً محموداً الذي وعدته",
+            AdhanSequence.POST_ADHAN_DUA_AR
+        )
+
+        // Strict 3-stage order with zero extra stages
+        assertEquals(
+            listOf(AdhanStage.ANNOUNCEMENT, AdhanStage.FULL_ADHAN, AdhanStage.POST_ADHAN_DUA),
+            AdhanSequence.ORDERED_ACTIVE_STAGES
+        )
+        assertEquals(AdhanStage.FULL_ADHAN, AdhanSequence.nextStage(AdhanStage.ANNOUNCEMENT))
+        assertEquals(AdhanStage.POST_ADHAN_DUA, AdhanSequence.nextStage(AdhanStage.FULL_ADHAN))
+        assertEquals(AdhanStage.COMPLETED, AdhanSequence.nextStage(AdhanStage.POST_ADHAN_DUA))
+        assertEquals(AdhanStage.COMPLETED, AdhanSequence.nextStage(AdhanStage.COMPLETED))
+
+        // Fajr uses its dedicated Fajr Adhan recording; other 4 prayers use full Adhan
+        assertEquals(R.raw.adhan_fajr, AdhanSequence.rawAdhanResId("fajr"))
+        assertEquals(R.raw.adhan_full, AdhanSequence.rawAdhanResId("dhuhr"))
+        assertEquals(R.raw.adhan_full, AdhanSequence.rawAdhanResId("asr"))
+        assertEquals(R.raw.adhan_full, AdhanSequence.rawAdhanResId("maghrib"))
+        assertEquals(R.raw.adhan_full, AdhanSequence.rawAdhanResId("isha"))
+        assertEquals(R.raw.adhan_dua, AdhanSequence.rawDuaResId())
+
+        // Verify all 3 raw audio assets are bundled and non-empty
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        listOf(R.raw.adhan_fajr, R.raw.adhan_full, R.raw.adhan_dua).forEach { resId ->
+            context.resources.openRawResource(resId).use { stream ->
+                assertTrue("Bundled Adhan asset $resId is empty", stream.available() > 10_000)
+            }
+        }
+
+        // Verify scheduling right after Isha (22:00 Cairo) still schedules ALL 5 tomorrow prayers (no Sunrise)
+        val cairoTz = TimeZone.getTimeZone("Africa/Cairo")
+        val lateNight = Calendar.getInstance(cairoTz).apply {
+            set(2026, Calendar.DECEMBER, 28, 22, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val upcoming = NotificationScheduler.upcomingObligatoryPrayers(
+            latitude = 30.0444,
+            longitude = 31.2357,
+            method = CalculationMethod.EGYPT,
+            timeZone = cairoTz,
+            nowMillis = lateNight
+        )
+        assertEquals(5, upcoming.size)
+        assertEquals(listOf("fajr", "dhuhr", "asr", "maghrib", "isha"), upcoming.map { it.id })
+        assertTrue(upcoming.all { it.timeMillis > lateNight })
+        for (i in 0 until upcoming.size - 1) {
+            assertTrue(upcoming[i].timeMillis < upcoming[i + 1].timeMillis)
         }
     }
 }

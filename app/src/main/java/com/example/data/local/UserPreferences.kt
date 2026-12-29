@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.CalculationMethod
+import com.example.data.model.KidsRecitersData
+import com.example.data.model.RecitationStyle
 import com.example.data.model.Reciter
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -25,7 +27,10 @@ data class AppPreferencesState(
     val lastSurahId: Int = 1,
     val lastAyahNumber: Int = 1,
     val lastSurahName: String = "سُورَةُ ٱلْفَاتِحَةِ",
+    val selectedRecitationStyle: RecitationStyle = RecitationStyle.MURATTAL,
     val selectedReciter: Reciter = Reciter.ALAFASY,
+    val selectedKidsStyle: RecitationStyle = RecitationStyle.MURATTAL,
+    val selectedKidsReciterId: String = KidsRecitersData.all.first().id,
     val salawatIntervalMinutes: Int = 0, // 0 = off, 5, 10
     val salawatSoundEnabled: Boolean = true,
     val salawatVibrateEnabled: Boolean = true,
@@ -49,7 +54,10 @@ class UserPreferencesRepository(private val context: Context) {
         val LAST_SURAH_ID = intPreferencesKey("last_surah_id")
         val LAST_AYAH_NUMBER = intPreferencesKey("last_ayah_number")
         val LAST_SURAH_NAME = stringPreferencesKey("last_surah_name")
+        val RECITATION_STYLE = stringPreferencesKey("recitation_style")
         val RECITER = stringPreferencesKey("reciter")
+        val KIDS_STYLE = stringPreferencesKey("kids_style")
+        val KIDS_RECITER_ID = stringPreferencesKey("kids_reciter_id")
         val SALAWAT_INTERVAL = intPreferencesKey("salawat_interval")
         val SALAWAT_SOUND = booleanPreferencesKey("salawat_sound")
         val SALAWAT_VIBRATE = booleanPreferencesKey("salawat_vibrate")
@@ -73,7 +81,12 @@ class UserPreferencesRepository(private val context: Context) {
             lastSurahId = p[Keys.LAST_SURAH_ID] ?: 1,
             lastAyahNumber = p[Keys.LAST_AYAH_NUMBER] ?: 1,
             lastSurahName = p[Keys.LAST_SURAH_NAME] ?: "سُورَةُ ٱلْفَاتِحَةِ",
+            selectedRecitationStyle = RecitationStyle.fromId(
+                p[Keys.RECITATION_STYLE] ?: Reciter.fromId(p[Keys.RECITER] ?: Reciter.ALAFASY.id).style.id
+            ),
             selectedReciter = Reciter.fromId(p[Keys.RECITER] ?: Reciter.ALAFASY.id),
+            selectedKidsStyle = RecitationStyle.fromId(p[Keys.KIDS_STYLE] ?: RecitationStyle.MURATTAL.id),
+            selectedKidsReciterId = p[Keys.KIDS_RECITER_ID] ?: KidsRecitersData.all.first().id,
             salawatIntervalMinutes = p[Keys.SALAWAT_INTERVAL] ?: 0,
             salawatSoundEnabled = p[Keys.SALAWAT_SOUND] ?: true,
             salawatVibrateEnabled = p[Keys.SALAWAT_VIBRATE] ?: true,
@@ -115,8 +128,23 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setRecitationStyle(style: RecitationStyle) {
+        context.tadabborDataStore.edit { it[Keys.RECITATION_STYLE] = style.id }
+    }
+
     suspend fun setReciter(reciter: Reciter) {
-        context.tadabborDataStore.edit { it[Keys.RECITER] = reciter.id }
+        context.tadabborDataStore.edit {
+            it[Keys.RECITER] = reciter.id
+            it[Keys.RECITATION_STYLE] = reciter.style.id
+        }
+    }
+
+    suspend fun setKidsStyle(style: RecitationStyle) {
+        context.tadabborDataStore.edit { it[Keys.KIDS_STYLE] = style.id }
+    }
+
+    suspend fun setKidsReciterId(reciterId: String) {
+        context.tadabborDataStore.edit { it[Keys.KIDS_RECITER_ID] = reciterId }
     }
 
     suspend fun setSalawatInterval(minutes: Int) {

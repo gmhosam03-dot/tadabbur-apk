@@ -40,6 +40,8 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -141,10 +143,13 @@ fun SurahReaderScreen(
     onClearHighlight: () -> Unit,
     onBack: () -> Unit,
     onFontSizeChange: (Float) -> Unit,
+    onSelectRecitationStyle: (com.example.data.model.RecitationStyle) -> Unit,
     onSelectReciter: (Reciter) -> Unit,
     onSelectRepeat: (Int) -> Unit,
     onPlayAyah: (Int, AyahItem) -> Unit,
     onToggleCurrentAudio: () -> Unit,
+    onNextTrack: () -> Unit,
+    onPreviousTrack: () -> Unit,
     onStopAudio: () -> Unit,
     onClearAudioError: () -> Unit,
     onToggleFavorite: (Int, String, AyahItem) -> Unit,
@@ -344,7 +349,7 @@ fun SurahReaderScreen(
         }
 
         // Bottom Audio Player Bar — strictly below the pager weight(1f) so it NEVER covers any ayah!
-        AnimatedVisibility(visible = audioState.currentGlobalNumber != null || audioState.errorMessage != null) {
+        AnimatedVisibility(visible = audioState.currentSurahId != null || audioState.errorMessage != null) {
             Surface(
                 color = EmeraldDeep,
                 shadowElevation = 8.dp,
@@ -353,67 +358,84 @@ fun SurahReaderScreen(
                     .navigationBarsPadding()
                     .testTag("reader_audio_bar")
             ) {
-                if (audioState.errorMessage != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            audioState.errorMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFFFD8A8),
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(onClick = onClearAudioError) {
-                            Icon(Icons.Rounded.Stop, contentDescription = "إغلاق", tint = Color.White)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (audioState.errorMessage != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                audioState.errorMessage,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFFD8A8),
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = onClearAudioError) {
+                                Icon(Icons.Rounded.Stop, contentDescription = "إغلاق التنبيه", tint = Color.White)
+                            }
                         }
                     }
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "${headerSurahTitle} • آية ${ArabicNormalizer.toArabicDigits(audioState.currentAyahNumber ?: 1)}",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val repeatTxt = when (audioState.repeatTarget) {
-                                0 -> " • تكرار مستمر"
-                                1 -> ""
-                                else -> " • تكرار ${ArabicNormalizer.toArabicDigits(audioState.repeatCompleted + 1)}/${ArabicNormalizer.toArabicDigits(audioState.repeatTarget)}"
-                            }
-                            Text(
-                                "${audioState.reciter.displayName}$repeatTxt",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = GoldBright,
-                                maxLines = 1
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (audioState.isLoading) {
-                                Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = GoldBright)
+                    if (audioState.currentSurahId != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                val titleSurah = audioState.currentSurahName.ifEmpty { headerSurahTitle }
+                                val titleLine = if (audioState.currentAyahNumber != null) {
+                                    "$titleSurah • آية ${ArabicNormalizer.toArabicDigits(audioState.currentAyahNumber)}"
+                                } else {
+                                    titleSurah
                                 }
-                            } else {
-                                IconButton(onClick = onToggleCurrentAudio) {
-                                    Icon(
-                                        if (audioState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        contentDescription = "تشغيل / إيقاف",
-                                        tint = GoldBright
-                                    )
+                                Text(
+                                    titleLine,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val repeatTxt = when (audioState.repeatTarget) {
+                                    0 -> " • تكرار مستمر"
+                                    1 -> ""
+                                    else -> " • تكرار ${ArabicNormalizer.toArabicDigits(audioState.repeatCompleted + 1)}/${ArabicNormalizer.toArabicDigits(audioState.repeatTarget)}"
                                 }
+                                val cacheTxt = if (audioState.isPlayingFromCache) " • محفوظة" else ""
+                                Text(
+                                    "${audioState.currentReciterName} (${audioState.currentStyleLabel})$repeatTxt$cacheTxt",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = GoldBright,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                            IconButton(onClick = onStopAudio) {
-                                Icon(Icons.Rounded.Stop, contentDescription = "إيقاف", tint = Color.White)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = onPreviousTrack) {
+                                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "الآية السابقة", tint = Color.White)
+                                }
+                                if (audioState.isLoading) {
+                                    Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = GoldBright)
+                                    }
+                                } else {
+                                    IconButton(onClick = onToggleCurrentAudio) {
+                                        Icon(
+                                            if (audioState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            contentDescription = "تشغيل / إيقاف",
+                                            tint = GoldBright
+                                        )
+                                    }
+                                }
+                                IconButton(onClick = onNextTrack) {
+                                    Icon(Icons.Rounded.SkipNext, contentDescription = "الآية التالية", tint = Color.White)
+                                }
+                                IconButton(onClick = onStopAudio) {
+                                    Icon(Icons.Rounded.Stop, contentDescription = "إيقاف", tint = Color.White)
+                                }
                             }
                         }
                     }
@@ -616,14 +638,40 @@ fun SurahReaderScreen(
             ) {
                 Text("إعدادات القراءة والتلاوة", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
 
-                Text("القارئ", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("نوع التلاوة", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Reciter.entries.forEach { reciter ->
+                    com.example.data.model.RecitationStyle.entries.forEach { style ->
+                        FilterChip(
+                            selected = prefs.selectedRecitationStyle == style,
+                            onClick = { onSelectRecitationStyle(style) },
+                            label = { Text(style.shortLabelAr, fontWeight = FontWeight.Bold) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = GoldPrimary,
+                                selectedLabelColor = EmeraldDeep
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("reader_style_${style.id}")
+                        )
+                    }
+                }
+
+                val filteredReciters = remember(prefs.selectedRecitationStyle) {
+                    Reciter.byStyle(prefs.selectedRecitationStyle)
+                }
+                Text("القارئ (${prefs.selectedRecitationStyle.labelAr})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    filteredReciters.forEach { reciter ->
                         FilterChip(
                             selected = prefs.selectedReciter == reciter,
                             onClick = { onSelectReciter(reciter) },

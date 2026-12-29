@@ -26,15 +26,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ChildCare
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Brightness4
 import androidx.compose.material.icons.rounded.Brightness7
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TouchApp
@@ -63,6 +64,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -72,6 +74,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.R
 import com.example.data.local.AppPreferencesState
 import com.example.data.model.DailyAyahUi
@@ -134,9 +139,12 @@ fun HomeScreen(
     onOpenLearning: () -> Unit,
     onOpenSalawat: () -> Unit,
     onOpenNames: () -> Unit,
+    onOpenSheikhsVoices: () -> Unit,
+    onOpenKidsVoices: () -> Unit,
     onOpenSettings: () -> Unit,
     onToggleDarkMode: () -> Unit,
     onQuickSalawatTap: () -> Unit,
+    onPrayerRollover: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showDailyTafsir by remember { mutableStateOf(false) }
@@ -148,11 +156,22 @@ fun HomeScreen(
         contentAlignment = Alignment.TopCenter
     ) {
         // Ornate dark emerald & gold Islamic background artwork
+        val context = LocalContext.current
+        val bgRequest = remember(context) {
+            ImageRequest.Builder(context)
+                .data(R.drawable.img_dark_emerald_ornament_bg)
+                .size(720, 1280)
+                .precision(Precision.INEXACT)
+                .crossfade(false)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.DISABLED)
+                .build()
+        }
         val bgPreviewPainter = if (LocalInspectionMode.current) {
             painterResource(R.drawable.img_dark_emerald_ornament_bg)
         } else null
         AsyncImage(
-            model = R.drawable.img_dark_emerald_ornament_bg,
+            model = bgRequest,
             contentDescription = null,
             placeholder = bgPreviewPainter,
             error = bgPreviewPainter,
@@ -362,7 +381,8 @@ fun HomeScreen(
                                         nowMillisFlow = nowMillisFlow,
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.Bold,
-                                        color = CreamGoldText
+                                        color = CreamGoldText,
+                                        onReachedZero = onPrayerRollover
                                     )
                                 }
                             }
@@ -389,11 +409,21 @@ fun HomeScreen(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
                             ) {
+                                val bannerRequest = remember(context) {
+                                    ImageRequest.Builder(context)
+                                        .data(R.drawable.img_emerald_arch_banner)
+                                        .size(720, 320)
+                                        .precision(Precision.INEXACT)
+                                        .crossfade(false)
+                                        .memoryCachePolicy(CachePolicy.ENABLED)
+                                        .diskCachePolicy(CachePolicy.DISABLED)
+                                        .build()
+                                }
                                 val previewPainter = if (LocalInspectionMode.current) {
                                     painterResource(R.drawable.img_emerald_arch_banner)
                                 } else null
                                 AsyncImage(
-                                    model = R.drawable.img_emerald_arch_banner,
+                                    model = bannerRequest,
                                     contentDescription = "زخرفة إسلامية لآية اليوم",
                                     placeholder = previewPainter,
                                     error = previewPainter,
@@ -559,7 +589,7 @@ fun HomeScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Icon(
-                                            Icons.Rounded.MenuBook,
+                                            Icons.AutoMirrored.Rounded.MenuBook,
                                             contentDescription = null,
                                             tint = GoldBright,
                                             modifier = Modifier.size(20.dp)
@@ -802,6 +832,27 @@ fun HomeScreen(
                     ) {
                         QuickActionTile("اتجاه القبلة", "${ArabicNormalizer.toArabicDigits(prayerSchedule.qiblaBearingDegrees.toInt())}°", Icons.Rounded.Explore, onOpenQibla, "quick_qibla_button", Modifier.weight(1f).fillMaxHeight())
                         QuickActionTile("أسماء الله الحسنى", "٩٩ اسمًا ومعانيها", Icons.Rounded.AutoAwesome, onOpenNames, "quick_names_button", Modifier.weight(1f).fillMaxHeight())
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        QuickActionTile(
+                            "تلاوات الشيوخ",
+                            "١٨ شيخًا • ١١٤ سورة",
+                            Icons.Rounded.RecordVoiceOver,
+                            onOpenSheikhsVoices,
+                            "quick_sheikhs_voices_button",
+                            Modifier.weight(1f).fillMaxHeight()
+                        )
+                        QuickActionTile(
+                            "أصوات الأطفال",
+                            "٧ أطفال • عربي صافي",
+                            Icons.Rounded.ChildCare,
+                            onOpenKidsVoices,
+                            "quick_kids_voices_button",
+                            Modifier.weight(1f).fillMaxHeight()
+                        )
                     }
                 }
             }

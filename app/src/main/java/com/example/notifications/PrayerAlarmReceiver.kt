@@ -1,49 +1,36 @@
 package com.example.notifications
 
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.media.RingtoneManager
-import androidx.core.app.NotificationCompat
-import com.example.MainActivity
-import com.example.R
+import androidx.core.content.ContextCompat
 import com.example.TadabborApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+/**
+ * Fires at the exact prayer time (even when app is closed or screen is locked), launches the
+ * foreground [AdhanPlaybackService] for the strict 3-stage sequence, and immediately reschedules
+ * the next 5 upcoming prayers.
+ */
 class PrayerAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val prayerName = intent.getStringExtra("prayer_name") ?: "الصلاة"
+        val prayerId = intent.getStringExtra(EXTRA_PRAYER_ID)?.lowercase()
+            ?.takeIf { AdhanSequence.isObligatoryPrayer(it) } ?: return
+
         NotificationScheduler.ensureChannels(context)
 
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        // Start dedicated foreground Adhan service directly (zero duplicate notification sound)
+        runCatching {
+            ContextCompat.startForegroundService(
+                context,
+                AdhanPlaybackService.startIntent(context, prayerId)
+            )
         }
-        val contentPi = PendingIntent.getActivity(
-            context,
-            prayerName.hashCode(),
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
 
-        val notification = NotificationCompat.Builder(context, NotificationScheduler.CHANNEL_PRAYER)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("حان الآن موعد صلاة $prayerName")
-            .setContentText("حيّ على الصلاة، حيّ على الفلاح")
-            .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .setContentIntent(contentPi)
-            .build()
-
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(prayerName.hashCode(), notification)
-
-        // Reschedule upcoming prayers
+        // Immediately reschedule upcoming prayers across today & tomorrow
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -61,5 +48,10 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                 pendingResult.finish()
             }
         }
+    }
+
+    companion object {
+        const val EXTRA_PRAYER_ID = "prayer_id"
+        const val EXTRA_PRAYER_NAME = "prayer_name"
     }
 }

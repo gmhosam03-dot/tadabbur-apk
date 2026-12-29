@@ -37,7 +37,7 @@ class AppContainer(context: Context) {
     }
 
     val audioPlayer: QuranAudioPlayer by lazy {
-        QuranAudioPlayer()
+        QuranAudioPlayer(context = appContext, repository = quranRepository)
     }
 }
 

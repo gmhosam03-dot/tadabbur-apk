@@ -10,6 +10,7 @@
     <string name="notif_channel_prayer_desc">تنبيهات دخول وقت الصلاة</string>
     <string name="notif_channel_salawat">تذكير الصلاة على النبي ﷺ</string>
     <string name="notif_channel_salawat_desc">تذكير دوري هادئ بالصلاة على النبي محمد ﷺ</string>
+    <string name="notification_channel_playback">تلاوة القرآن الكريم</string>
     <string name="daily_ayah_title">آية اليوم</string>
     <string name="next_prayer_title">الصلاة القادمة</string>
     <string name="search_quran_hint">ابحث في آيات القرآن أو أسماء السور…</string>
