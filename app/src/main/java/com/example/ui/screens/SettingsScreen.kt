@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.media.AudioManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -12,7 +14,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -27,7 +31,11 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -35,6 +43,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Slider
@@ -43,17 +52,30 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.AppPreferencesState
 import com.example.data.model.CalculationMethod
 import com.example.data.model.Reciter
 import com.example.domain.ArabicNormalizer
+import com.example.notifications.AdhanPlaybackService
+import com.example.notifications.AdhanSequence
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.EmeraldDeep
 import com.example.ui.theme.GoldBright
@@ -156,10 +178,33 @@ fun SettingsScreen(
             }
 
             item {
+                val context = LocalContext.current
+                val audioManager = remember(context) {
+                    context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                }
+                val maxAlarmVol = remember(audioManager) {
+                    audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM).coerceAtLeast(1)
+                }
+                var alarmVol by remember(audioManager) {
+                    mutableIntStateOf(audioManager.getStreamVolume(AudioManager.STREAM_ALARM))
+                }
+                val lifecycleOwner = LocalLifecycleOwner.current
+                DisposableEffect(lifecycleOwner, audioManager) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            alarmVol = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
+                val alarmPct = ((alarmVol.toFloat() / maxAlarmVol.toFloat()) * 100f).toInt().coerceIn(0, 100)
+                val adhanState by AdhanSequence.state.collectAsStateWithLifecycle()
+
                 val volPercent = (prefs.masterVolume * 100f).toInt().coerceIn(0, 100)
                 val volLabel = when {
                     volPercent == 0 -> "كتم"
-                    volPercent >= 95 -> "١٠٠٪ (أعلى صوت + تعزيز نقي)"
+                    volPercent >= 95 -> "١٠٠٪ (أعلى صوت جدًا +٢٠ dB)"
                     volPercent >= 70 -> "${ArabicNormalizer.toArabicDigits(volPercent)}٪ (صوت عالٍ)"
                     else -> "${ArabicNormalizer.toArabicDigits(volPercent)}٪"
                 }
@@ -169,7 +214,7 @@ fun SettingsScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.45f))
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -209,6 +254,77 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Text(
+                            "مستوى صوت المنبه في الجهاز: ${ArabicNormalizer.toArabicDigits(alarmPct)}٪",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (alarmPct < 85) GoldPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (alarmPct < 85) {
+                            Button(
+                                onClick = {
+                                    runCatching {
+                                        audioManager.setStreamVolume(
+                                            AudioManager.STREAM_ALARM,
+                                            maxAlarmVol,
+                                            AudioManager.FLAG_SHOW_UI
+                                        )
+                                        alarmVol = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = GoldPrimary,
+                                    contentColor = EmeraldDeep
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_boost_alarm_volume_button")
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.VolumeUp,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    "  رفع صوت المنبه في الجهاز لأعلى درجة",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                if (adhanState.isActive) {
+                                    runCatching { context.startService(AdhanPlaybackService.stopIntent(context)) }
+                                } else {
+                                    runCatching {
+                                        ContextCompat.startForegroundService(
+                                            context,
+                                            AdhanPlaybackService.startIntent(context, "dhuhr")
+                                        )
+                                    }
+                                }
+                            },
+                            border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.7f)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_test_adhan_button")
+                        ) {
+                            Icon(
+                                if (adhanState.isActive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                contentDescription = if (adhanState.isActive) "إيقاف التجربة" else "تجربة الأذان والدعاء الآن",
+                                tint = GoldPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                if (adhanState.isActive) "  إيقاف تجربة الأذان" else "  تجربة الأذان والدعاء الآن",
+                                color = GoldPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
@@ -340,6 +456,10 @@ fun SettingsScreen(
                         Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = EmeraldDeep)
                     }
                 }
+            }
+
+            item {
+                ContactUsCard()
             }
         }
     }

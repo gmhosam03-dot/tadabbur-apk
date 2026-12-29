@@ -17,12 +17,12 @@ import kotlin.math.roundToInt
  *   - Education videos
  *
  * Defaults to 1.0f (maximum loud & crystal-clear out of the box), with optional
- * hardware-accelerated [LoudnessEnhancer] gain up to +12 dB at max slider position
+ * hardware-accelerated [LoudnessEnhancer] gain up to +20 dB at max slider position
  * so every sound cuts cleanly through noisy rooms and locked screens.
  */
 object AudioVolumeHelper {
     const val DEFAULT_VOLUME = 1.0f
-    const val MAX_EXTRA_GAIN_MB = 1200 // +12 dB hardware boost at slider 100%
+    const val MAX_EXTRA_GAIN_MB = 2000 // +20 dB hardware boost at slider 100%
 
     private val _volume = MutableStateFlow(DEFAULT_VOLUME)
     val volume: StateFlow<Float> = _volume.asStateFlow()
@@ -45,8 +45,8 @@ object AudioVolumeHelper {
     /**
      * Converts slider position [0.0..1.0] into extra loudness gain (milliBels) above 0.50:
      *   - 0.00..0.50 -> 0 mB (attenuated purely by player volume)
-     *   - 0.75       -> +600 mB (+6 dB boost)
-     *   - 1.00       -> +1200 mB (+12 dB maximum loud boost)
+     *   - 0.75       -> +1000 mB (+10 dB boost)
+     *   - 1.00       -> +2000 mB (+20 dB maximum loud boost)
      */
     fun computeExtraGainMb(level: Float): Int {
         val v = level.coerceIn(0f, 1f)
@@ -57,7 +57,7 @@ object AudioVolumeHelper {
     /**
      * Linear player gain sent to MediaPlayer / ExoPlayer:
      * Smoothly ramps 0.0..1.0 from slider 0.0..0.65, then stays at full 1.0 while
-     * [LoudnessEnhancer] pushes extra clean headroom up to +12 dB!
+     * [LoudnessEnhancer] pushes extra clean headroom up to +20 dB!
      */
     fun computePlayerGain(level: Float): Float {
         val v = level.coerceIn(0f, 1f)

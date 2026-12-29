@@ -107,10 +107,13 @@ class SalawatPlaybackService : Service() {
                 mainHandler.post { cleanupAndStop() }
                 true
             }
+            mp.isLooping = false
+            val gain = AudioVolumeHelper.computePlayerGain(volume)
+            mp.setVolume(gain, gain)
             mp.prepare()
-            enhancer = AudioVolumeHelper.applyToMediaPlayer(mp, volume)
             player = mp
             mp.start()
+            enhancer = AudioVolumeHelper.applyToMediaPlayer(mp, volume)
         } catch (_: Exception) {
             cleanupAndStop()
         }
@@ -144,7 +147,7 @@ class SalawatPlaybackService : Service() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tadabbor:salawat_wakelock").apply {
             setReferenceCounted(false)
-            acquire(20_000L)
+            acquire(WAKELOCK_TIMEOUT_MS)
         }
     }
 
@@ -211,6 +214,7 @@ class SalawatPlaybackService : Service() {
         const val EXTRA_CONTENT_TEXT = "extra_salawat_text"
         private const val NOTIFICATION_ID = 9003
         private const val REQ_OPEN = 9004
+        private const val WAKELOCK_TIMEOUT_MS = 90_000L
 
         fun startIntent(context: Context, text: String? = null): Intent =
             Intent(context, SalawatPlaybackService::class.java).apply {

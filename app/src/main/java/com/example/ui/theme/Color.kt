@@ -50,3 +50,5 @@ val GoldButtonDarkText = Color(0xFF062118)
 val CreamGoldText = Color(0xFFFDF8EC)
 val ChampagneMuted = Color(0xFFD9CFAF)
 
+val FacebookBlue = Color(0xFF1877F2)
+val WhatsAppGreen = Color(0xFF128C7E)

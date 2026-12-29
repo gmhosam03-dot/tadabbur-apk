@@ -156,8 +156,12 @@ class AdhanPlaybackService : Service() {
                     stage = AdhanStage.ANNOUNCEMENT,
                     contentText = AdhanSequence.announcementText(prayerId)
                 )
-                applyActiveLoudness(announcementPlayer)
-                runCatching { announcementPlayer?.start() }.onFailure { startFullAdhanStage(gen) }
+                val preGain = AudioVolumeHelper.computePlayerGain(volumeLevel)
+                runCatching { announcementPlayer?.setVolume(preGain, preGain) }
+                runCatching {
+                    announcementPlayer?.start()
+                    applyActiveLoudness(announcementPlayer)
+                }.onFailure { startFullAdhanStage(gen) }
                 return
             }
         }
@@ -197,8 +201,12 @@ class AdhanPlaybackService : Service() {
             startPostAdhanDuaStage(gen)
             return
         }
-        applyActiveLoudness(player)
-        runCatching { player.start() }.onFailure { startPostAdhanDuaStage(gen) }
+        val preGain = AudioVolumeHelper.computePlayerGain(volumeLevel)
+        runCatching { player.setVolume(preGain, preGain) }
+        runCatching {
+            player.start()
+            applyActiveLoudness(player)
+        }.onFailure { startPostAdhanDuaStage(gen) }
     }
 
     private fun startPostAdhanDuaStage(gen: Int) {
@@ -217,8 +225,12 @@ class AdhanPlaybackService : Service() {
             completeAndStop(gen)
             return
         }
-        applyActiveLoudness(player)
-        runCatching { player.start() }.onFailure { completeAndStop(gen) }
+        val preGain = AudioVolumeHelper.computePlayerGain(volumeLevel)
+        runCatching { player.setVolume(preGain, preGain) }
+        runCatching {
+            player.start()
+            applyActiveLoudness(player)
+        }.onFailure { completeAndStop(gen) }
     }
 
     private fun applyActiveLoudness(player: MediaPlayer?) {
@@ -267,6 +279,7 @@ class AdhanPlaybackService : Service() {
             afd.use {
                 mp.setDataSource(it.fileDescriptor, it.startOffset, it.length)
             }
+            mp.isLooping = false
             val gain = AudioVolumeHelper.computePlayerGain(volumeLevel)
             mp.setVolume(gain, gain)
             mp.setOnCompletionListener {
@@ -435,7 +448,7 @@ class AdhanPlaybackService : Service() {
         private const val REQ_OPEN = 4210
         private const val REQ_STOP = 4211
 
-        private const val WAKELOCK_TIMEOUT_MS = 5 * 60_000L
+        private const val WAKELOCK_TIMEOUT_MS = 10 * 60_000L
 
         fun startIntent(context: Context, prayerId: String): Intent =
             Intent(context, AdhanPlaybackService::class.java).apply {

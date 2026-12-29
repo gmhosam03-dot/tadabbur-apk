@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.model.CalculationMethod
 import com.example.data.model.DuaCategory
@@ -21,6 +22,7 @@ import com.example.domain.PrayerTimeCalculator
 import com.example.notifications.AdhanSequence
 import com.example.notifications.AdhanStage
 import com.example.notifications.NotificationScheduler
+import com.example.ui.screens.ContactLinksHelper
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -353,8 +355,8 @@ class TadabborVerificationTest {
         assertEquals(1.0f, AudioVolumeHelper.computePlayerGain(1.0f), 0.001f)
         assertEquals(0, AudioVolumeHelper.computeExtraGainMb(0f))
         assertEquals(0, AudioVolumeHelper.computeExtraGainMb(0.5f))
-        assertEquals(600, AudioVolumeHelper.computeExtraGainMb(0.75f))
-        assertEquals(1200, AudioVolumeHelper.computeExtraGainMb(1.0f))
+        assertEquals(1000, AudioVolumeHelper.computeExtraGainMb(0.75f))
+        assertEquals(2000, AudioVolumeHelper.computeExtraGainMb(1.0f))
     }
 
     @Test
@@ -380,5 +382,30 @@ class TadabborVerificationTest {
                 assertTrue("Invalid SD URL in ${lesson.id}", lesson.sdUrl.startsWith("https://archive.org/download/") && lesson.sdUrl.endsWith(".mp4"))
             }
         }
+    }
+
+    @Test
+    fun contactLinksHelper_buildsExactUrlsAndValidatesComplaint() {
+        assertEquals("https://www.facebook.com/HosamAbbas25", ContactLinksHelper.FACEBOOK_URL)
+        assertEquals("https://wa.me/201211265650", ContactLinksHelper.WHATSAPP_URL)
+        assertEquals("اكتب الشكوى الأول", ContactLinksHelper.EMPTY_COMPLAINT_ERROR)
+
+        // Blank inputs must be rejected
+        assertEquals(null, ContactLinksHelper.formatComplaintMessage(""))
+        assertEquals(null, ContactLinksHelper.formatComplaintMessage("   \n\t  "))
+        assertEquals(null, ContactLinksHelper.buildComplaintWhatsAppUrl(""))
+        assertEquals(null, ContactLinksHelper.buildComplaintWhatsAppUrl("   "))
+
+        // Valid Arabic complaint must include exact header prefix and properly decode via Uri
+        val url = ContactLinksHelper.buildComplaintWhatsAppUrl("  الصوت واطي في الأذان  ")
+        assertTrue("Expected non-null WhatsApp complaint URL", url != null)
+        assertTrue(url!!.startsWith("https://wa.me/201211265650?text="))
+        val parsed = Uri.parse(url)
+        assertEquals("wa.me", parsed.host)
+        assertEquals("/201211265650", parsed.path)
+        assertEquals(
+            "شكوى من تطبيق قرية الإسلام:\nالصوت واطي في الأذان",
+            parsed.getQueryParameter("text")
+        )
     }
 }
