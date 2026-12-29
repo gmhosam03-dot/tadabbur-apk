@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -63,6 +64,7 @@ fun SettingsScreen(
     prefs: AppPreferencesState,
     onToggleDarkMode: (Boolean) -> Unit,
     onFontSizeChange: (Float) -> Unit,
+    onMasterVolumeChange: (Float) -> Unit,
     onSelectRecitationStyle: (com.example.data.model.RecitationStyle) -> Unit,
     onSelectReciter: (Reciter) -> Unit,
     onTogglePrayerNotifications: (Boolean) -> Unit,
@@ -148,6 +150,64 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.primary,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+
+            item {
+                val volPercent = (prefs.masterVolume * 100f).toInt().coerceIn(0, 100)
+                val volLabel = when {
+                    volPercent == 0 -> "كتم"
+                    volPercent >= 95 -> "١٠٠٪ (أعلى صوت + تعزيز نقي)"
+                    volPercent >= 70 -> "${ArabicNormalizer.toArabicDigits(volPercent)}٪ (صوت عالٍ)"
+                    else -> "${ArabicNormalizer.toArabicDigits(volPercent)}٪"
+                }
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.45f))
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, tint = GoldPrimary)
+                                Text(
+                                    "مستوى الصوت العام",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                volLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = GoldPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Slider(
+                            value = prefs.masterVolume,
+                            onValueChange = onMasterVolumeChange,
+                            valueRange = 0f..1f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = GoldPrimary,
+                                activeTrackColor = MaterialTheme.colorScheme.primary
+                            ),
+                            modifier = Modifier.testTag("settings_master_volume_slider")
+                        )
+                        Text(
+                            "يتحكم في علو صوت الأذان، دعاء ما بعد الأذان، الصلاة على النبي ﷺ، وفيديوهات التعليم.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }

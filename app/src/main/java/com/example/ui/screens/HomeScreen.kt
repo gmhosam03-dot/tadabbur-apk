@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PlayLesson
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Settings
@@ -136,6 +137,7 @@ fun HomeScreen(
     onOpenPrayer: () -> Unit,
     onOpenQibla: () -> Unit,
     onOpenCalendar: () -> Unit,
+    onOpenEducation: () -> Unit,
     onOpenLearning: () -> Unit,
     onOpenSalawat: () -> Unit,
     onOpenNames: () -> Unit,
@@ -832,6 +834,19 @@ fun HomeScreen(
                     ) {
                         QuickActionTile("اتجاه القبلة", "${ArabicNormalizer.toArabicDigits(prayerSchedule.qiblaBearingDegrees.toInt())}°", Icons.Rounded.Explore, onOpenQibla, "quick_qibla_button", Modifier.weight(1f).fillMaxHeight())
                         QuickActionTile("أسماء الله الحسنى", "٩٩ اسمًا ومعانيها", Icons.Rounded.AutoAwesome, onOpenNames, "quick_names_button", Modifier.weight(1f).fillMaxHeight())
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        QuickActionTile(
+                            "التعليم",
+                            "الصلاة، الوضوء، الزكاة، الصدقات، الصيام • شرح وفيديو",
+                            Icons.Rounded.PlayLesson,
+                            onOpenEducation,
+                            "quick_education_button",
+                            Modifier.weight(1f).fillMaxHeight()
+                        )
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),

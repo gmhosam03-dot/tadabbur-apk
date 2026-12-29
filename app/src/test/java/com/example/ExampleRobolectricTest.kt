@@ -8,10 +8,12 @@ import com.example.data.model.KidsRecitersData
 import com.example.data.model.RecitationStyle
 import com.example.data.model.Reciter
 import com.example.data.model.ZekrCategory
+import com.example.audio.AudioVolumeHelper
 import com.example.data.staticdata.AzkarData
 import com.example.data.staticdata.CitiesData
 import com.example.data.staticdata.DailyAyahsData
 import com.example.data.staticdata.DuasData
+import com.example.data.staticdata.EducationData
 import com.example.data.staticdata.NamesOfAllahData
 import com.example.data.staticdata.SeeraAndEventsData
 import com.example.domain.ArabicNormalizer
@@ -293,11 +295,14 @@ class TadabborVerificationTest {
             AdhanSequence.POST_ADHAN_DUA_AR
         )
 
-        // Strict 3-stage order with zero extra stages
+        // Strictly real human audio stages (ZERO AI/TTS)
         assertEquals(
-            listOf(AdhanStage.ANNOUNCEMENT, AdhanStage.FULL_ADHAN, AdhanStage.POST_ADHAN_DUA),
-            AdhanSequence.ORDERED_ACTIVE_STAGES
+            listOf(AdhanStage.FULL_ADHAN, AdhanStage.POST_ADHAN_DUA),
+            AdhanSequence.ORDERED_AUDIO_STAGES
         )
+        assertEquals(null, AdhanSequence.rawAnnouncementResId("fajr"))
+        assertEquals(null, AdhanSequence.rawAnnouncementResId("dhuhr"))
+        assertEquals(AdhanStage.FULL_ADHAN, AdhanSequence.nextStage(AdhanStage.IDLE))
         assertEquals(AdhanStage.FULL_ADHAN, AdhanSequence.nextStage(AdhanStage.ANNOUNCEMENT))
         assertEquals(AdhanStage.POST_ADHAN_DUA, AdhanSequence.nextStage(AdhanStage.FULL_ADHAN))
         assertEquals(AdhanStage.COMPLETED, AdhanSequence.nextStage(AdhanStage.POST_ADHAN_DUA))
@@ -311,11 +316,11 @@ class TadabborVerificationTest {
         assertEquals(R.raw.adhan_full, AdhanSequence.rawAdhanResId("isha"))
         assertEquals(R.raw.adhan_dua, AdhanSequence.rawDuaResId())
 
-        // Verify all 3 raw audio assets are bundled and non-empty
+        // Verify all 4 raw human audio assets (Adhan Fajr, Adhan Full, Dua, Salawat) are bundled and non-empty
         val context = ApplicationProvider.getApplicationContext<Context>()
-        listOf(R.raw.adhan_fajr, R.raw.adhan_full, R.raw.adhan_dua).forEach { resId ->
+        listOf(R.raw.adhan_fajr, R.raw.adhan_full, R.raw.adhan_dua, R.raw.salawat_voice).forEach { resId ->
             context.resources.openRawResource(resId).use { stream ->
-                assertTrue("Bundled Adhan asset $resId is empty", stream.available() > 10_000)
+                assertTrue("Bundled real human audio asset $resId is empty", stream.available() > 10_000)
             }
         }
 
@@ -337,6 +342,43 @@ class TadabborVerificationTest {
         assertTrue(upcoming.all { it.timeMillis > lateNight })
         for (i in 0 until upcoming.size - 1) {
             assertTrue(upcoming[i].timeMillis < upcoming[i + 1].timeMillis)
+        }
+    }
+
+    @Test
+    fun audioVolumeHelper_defaultsLoudWithMaxBoost() {
+        assertEquals(1.0f, AudioVolumeHelper.DEFAULT_VOLUME, 0.001f)
+        assertEquals(0f, AudioVolumeHelper.computePlayerGain(0f), 0.001f)
+        assertEquals(1.0f, AudioVolumeHelper.computePlayerGain(0.65f), 0.001f)
+        assertEquals(1.0f, AudioVolumeHelper.computePlayerGain(1.0f), 0.001f)
+        assertEquals(0, AudioVolumeHelper.computeExtraGainMb(0f))
+        assertEquals(0, AudioVolumeHelper.computeExtraGainMb(0.5f))
+        assertEquals(600, AudioVolumeHelper.computeExtraGainMb(0.75f))
+        assertEquals(1200, AudioVolumeHelper.computeExtraGainMb(1.0f))
+    }
+
+    @Test
+    fun educationData_containsAllFiveTopicsWithOfflineStepsAndVerifiedVideos() {
+        val topics = EducationData.topics
+        assertEquals(5, topics.size)
+        assertEquals(listOf("prayer", "wudu", "zakat", "sadaqah", "fasting"), topics.map { it.id })
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        topics.forEach { topic ->
+            assertTrue("Empty steps for ${topic.id}", topic.steps.size >= 6)
+            topic.steps.forEachIndexed { index, step ->
+                assertEquals(index + 1, step.number)
+                assertTrue("Empty step title in ${topic.id}", step.titleAr.isNotBlank())
+                assertTrue("Empty step detail in ${topic.id}", step.detailAr.isNotBlank())
+            }
+            assertTrue("Missing note for ${topic.id}", topic.noteAr.isNotBlank())
+            val drawableName = context.resources.getResourceEntryName(topic.imageResId)
+            assertTrue("Unexpected drawable for ${topic.id}: $drawableName", drawableName.startsWith("img_edu_"))
+            assertTrue("Missing video lessons for ${topic.id}", topic.lessons.isNotEmpty())
+            topic.lessons.forEach { lesson ->
+                assertTrue("Invalid HD URL in ${lesson.id}", lesson.hdUrl.startsWith("https://archive.org/download/") && lesson.hdUrl.endsWith(".mp4"))
+                assertTrue("Invalid SD URL in ${lesson.id}", lesson.sdUrl.startsWith("https://archive.org/download/") && lesson.sdUrl.endsWith(".mp4"))
+            }
         }
     }
 }

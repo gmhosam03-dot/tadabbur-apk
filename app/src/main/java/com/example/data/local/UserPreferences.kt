@@ -44,7 +44,8 @@ data class AppPreferencesState(
     val tasbeehTarget: Int = 33,
     val selectedTasbeehPhraseIndex: Int = 0,
     val audioRepeatCount: Int = 1, // 1, 3, 5, or 0 for infinite repeat
-    val ramadanModeEnabled: Boolean = false
+    val ramadanModeEnabled: Boolean = false,
+    val masterVolume: Float = 1.0f // 0.0f..1.0f, default 1.0f = loud & clear on first install
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -72,6 +73,7 @@ class UserPreferencesRepository(private val context: Context) {
         val TASBEEH_PHRASE_INDEX = intPreferencesKey("tasbeeh_phrase_index")
         val AUDIO_REPEAT = intPreferencesKey("audio_repeat")
         val RAMADAN_MODE = booleanPreferencesKey("ramadan_mode")
+        val MASTER_VOLUME = floatPreferencesKey("master_volume")
     }
 
     val preferencesFlow: Flow<AppPreferencesState> = context.tadabborDataStore.data.map { p ->
@@ -100,7 +102,8 @@ class UserPreferencesRepository(private val context: Context) {
             tasbeehTarget = p[Keys.TASBEEH_TARGET] ?: 33,
             selectedTasbeehPhraseIndex = p[Keys.TASBEEH_PHRASE_INDEX] ?: 0,
             audioRepeatCount = p[Keys.AUDIO_REPEAT] ?: 1,
-            ramadanModeEnabled = p[Keys.RAMADAN_MODE] ?: false
+            ramadanModeEnabled = p[Keys.RAMADAN_MODE] ?: false,
+            masterVolume = (p[Keys.MASTER_VOLUME] ?: 1.0f).coerceIn(0f, 1f)
         )
     }
 
@@ -191,5 +194,9 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setTasbeehPhraseIndex(index: Int) {
         context.tadabborDataStore.edit { it[Keys.TASBEEH_PHRASE_INDEX] = index }
+    }
+
+    suspend fun setMasterVolume(volume: Float) {
+        context.tadabborDataStore.edit { it[Keys.MASTER_VOLUME] = volume.coerceIn(0f, 1f) }
     }
 }

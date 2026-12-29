@@ -67,6 +67,11 @@
             android:foregroundServiceType="mediaPlayback" />
 
         <service
+            android:name=".notifications.SalawatPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <service
             android:name=".audio.QuranPlaybackService"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">

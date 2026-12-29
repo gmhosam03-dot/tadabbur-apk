@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.Card
@@ -39,9 +40,11 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import com.example.notifications.SalawatPlaybackService
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -276,8 +279,8 @@ fun SalawatScreen(
                             ) {
                                 Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, tint = GoldPrimary)
                                 Column {
-                                    Text("صوت لطيف", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Text("نغمة خفيفة عند كل تذكير", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("صوت الصلاة على النبي ﷺ", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text("صوت حقيقي مسجل (الشيخ رعد الكردي) يعمل حتى والشاشة مقفولة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                             Switch(
@@ -312,6 +315,27 @@ fun SalawatScreen(
                                 modifier = Modifier.testTag("salawat_vibrate_switch")
                             )
                         }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = {
+                                ContextCompat.startForegroundService(
+                                    context,
+                                    SalawatPlaybackService.startIntent(context, "تجربة صوت الصلاة على النبي ﷺ")
+                                )
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, GoldPrimary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("salawat_test_sound_button")
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text("تجربة الصوت الحقيقي الآن", color = GoldPrimary, fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
                     }
                 }
             }

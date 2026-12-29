@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.TadabborApp
 import com.example.audio.AudioPlaybackState
+import com.example.audio.AudioVolumeHelper
 import com.example.data.local.AppPreferencesState
 import com.example.data.local.AyahNoteEntity
 import com.example.data.local.FavoriteAyahEntity
@@ -232,6 +233,13 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             preferences.map { it.audioRepeatCount }.distinctUntilChanged().collect { repeat ->
                 audioPlayer.setRepeatTarget(repeat)
+            }
+        }
+
+        // Sync master volume preference across Adhan, Dua, Salawat & Education videos
+        viewModelScope.launch {
+            preferences.map { it.masterVolume }.distinctUntilChanged().collect { level ->
+                AudioVolumeHelper.setCachedVolume(level)
             }
         }
 
@@ -644,6 +652,12 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
 
     fun setQuranFontSize(sizeSp: Float) {
         viewModelScope.launch { prefsRepo.setQuranFontSize(sizeSp) }
+    }
+
+    fun setMasterVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        AudioVolumeHelper.setCachedVolume(clamped)
+        viewModelScope.launch { prefsRepo.setMasterVolume(clamped) }
     }
 
     fun setPrayerNotifications(enabled: Boolean) {

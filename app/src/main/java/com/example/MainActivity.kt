@@ -56,6 +56,7 @@ import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.AzkarScreen
 import com.example.ui.screens.CalendarRamadanScreen
 import com.example.ui.screens.DuasScreen
+import com.example.ui.screens.EducationHubScreen
 import com.example.audio.PlaybackSharedState
 import com.example.audio.QuranPlaybackService
 import com.example.ui.screens.HomeScreen
@@ -69,7 +70,6 @@ import com.example.ui.screens.RecitersHubMode
 import com.example.ui.screens.RecitersHubScreen
 import com.example.ui.screens.SalawatScreen
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.SurahReaderScreen
 import com.example.ui.screens.TasbeehScreen
 import com.example.ui.theme.ChampagneMuted
@@ -94,7 +94,7 @@ private enum class TopTab(
 }
 
 private enum class SubScreen {
-    NONE, SURAH_READER, SHEIKHS_VOICES, KIDS_VOICES, TASBEEH, SALAWAT, NAMES, DUAS, LEARNING, CALENDAR, SETTINGS, ABOUT
+    NONE, SURAH_READER, SHEIKHS_VOICES, KIDS_VOICES, TASBEEH, SALAWAT, NAMES, DUAS, EDUCATION, LEARNING, CALENDAR, SETTINGS, ABOUT
 }
 
 class MainActivity : ComponentActivity() {
@@ -109,7 +109,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             val viewModel: TadabborViewModel = viewModel()
             val prefs by viewModel.preferences.collectAsStateWithLifecycle()
-            var showSplash by remember { mutableStateOf(openPlayingSignal.intValue == 0) }
 
             TadabborTheme(darkTheme = prefs.darkMode) {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -117,9 +116,6 @@ class MainActivity : ComponentActivity() {
                         viewModel = viewModel,
                         openPlayingSignal = openPlayingSignal.intValue
                     )
-                    if (showSplash) {
-                        SplashScreen(onFinished = { showSplash = false })
-                    }
                 }
             }
         }
@@ -399,6 +395,7 @@ private fun TadabborRoot(
 
                         SubScreen.NAMES -> NamesOfAllahScreen(onBack = { subScreen = SubScreen.NONE })
                         SubScreen.DUAS -> DuasScreen(onBack = { subScreen = SubScreen.NONE })
+                        SubScreen.EDUCATION -> EducationHubScreen(onBack = { subScreen = SubScreen.NONE })
                         SubScreen.LEARNING -> {
                             val nawawiHadiths by viewModel.nawawiHadiths.collectAsStateWithLifecycle()
                             val riyadHadiths by viewModel.riyadHadiths.collectAsStateWithLifecycle()
@@ -427,6 +424,7 @@ private fun TadabborRoot(
                             prefs = prefs,
                             onToggleDarkMode = viewModel::setDarkMode,
                             onFontSizeChange = viewModel::setQuranFontSize,
+                            onMasterVolumeChange = viewModel::setMasterVolume,
                             onSelectRecitationStyle = viewModel::setRecitationStyle,
                             onSelectReciter = viewModel::setReciter,
                             onTogglePrayerNotifications = viewModel::setPrayerNotifications,
@@ -466,6 +464,7 @@ private fun TadabborRoot(
                                     onOpenPrayer = { prayerInitialTab = 0; currentTab = TopTab.PRAYER },
                                     onOpenQibla = openQibla,
                                     onOpenCalendar = { subScreen = SubScreen.CALENDAR },
+                                    onOpenEducation = { subScreen = SubScreen.EDUCATION },
                                     onOpenLearning = { subScreen = SubScreen.LEARNING },
                                     onOpenSalawat = { subScreen = SubScreen.SALAWAT },
                                     onOpenNames = { subScreen = SubScreen.NAMES },
@@ -544,6 +543,7 @@ private fun TadabborRoot(
                                     salawatTodayCount = salawatToday,
                                     tasbeehTodayCount = tasbeehToday,
                                     onOpenDuas = { subScreen = SubScreen.DUAS },
+                                    onOpenEducation = { subScreen = SubScreen.EDUCATION },
                                     onOpenLearning = { subScreen = SubScreen.LEARNING },
                                     onOpenCalendar = { subScreen = SubScreen.CALENDAR },
                                     onOpenTasbeeh = { subScreen = SubScreen.TASBEEH },

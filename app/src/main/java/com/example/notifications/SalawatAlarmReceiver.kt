@@ -5,8 +5,8 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.media.RingtoneManager
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.TadabborApp
@@ -29,17 +29,19 @@ class SalawatAlarmReceiver : BroadcastReceiver() {
                 if (prefs.salawatIntervalMinutes <= 0) return@launch
 
                 val newCount = app.container.quranRepository.incrementSalawat()
+                val text = "اللَّهُمَّ صَلِّ وَسَلِّمْ عَلَى نَبِيِّنَا مُحَمَّدٍ • عداد اليوم: ${ArabicNormalizer.toArabicDigits(newCount)}"
 
                 if (prefs.salawatVibrateEnabled) {
                     HapticsHelper.vibrateTick(context, durationMs = 55L)
                 }
 
-                if (prefs.salawatSoundEnabled) {
-                    try {
-                        val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                        RingtoneManager.getRingtone(context, uri)?.play()
-                    } catch (_: Exception) {
-                        // Safe ignore
+                // Play real human Salawat voice loudly via Foreground Service (works when locked/closed!)
+                if (prefs.salawatSoundEnabled && !AdhanSequence.state.value.isActive) {
+                    runCatching {
+                        ContextCompat.startForegroundService(
+                            context,
+                            SalawatPlaybackService.startIntent(context, text)
+                        )
                     }
                 }
 
@@ -56,8 +58,8 @@ class SalawatAlarmReceiver : BroadcastReceiver() {
                 val notification = NotificationCompat.Builder(context, NotificationScheduler.CHANNEL_SALAWAT)
                     .setSmallIcon(R.mipmap.ic_launcher)
                     .setContentTitle("صلِّ على النبي ﷺ")
-                    .setContentText("اللَّهُمَّ صَلِّ وَسَلِّمْ عَلَى نَبِيِّنَا مُحَمَّدٍ • عداد اليوم: ${ArabicNormalizer.toArabicDigits(newCount)}")
-                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                    .setContentText(text)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setAutoCancel(true)
                     .setSilent(true)
                     .setContentIntent(contentPi)

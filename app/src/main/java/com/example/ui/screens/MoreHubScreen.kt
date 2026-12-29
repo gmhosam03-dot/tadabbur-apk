@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.ChildCare
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PlayLesson
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Settings
@@ -57,6 +58,7 @@ fun MoreHubScreen(
     salawatTodayCount: Int,
     tasbeehTodayCount: Int,
     onOpenDuas: () -> Unit,
+    onOpenEducation: () -> Unit,
     onOpenLearning: () -> Unit,
     onOpenCalendar: () -> Unit,
     onOpenTasbeeh: () -> Unit,
@@ -83,6 +85,7 @@ fun MoreHubScreen(
             item { MoreMenuRow("تلاوات الشيوخ", "١٨ شيخًا • ١١٤ سورة كاملة آية بآية مع التظليل", Icons.Rounded.RecordVoiceOver, onOpenSheikhsVoices, "more_sheikhs_voices") }
             item { MoreMenuRow("أصوات الأطفال", "٧ قراء أطفال حقيقيين • عربي صافي ١٠٠٪ بدون شيوخ", Icons.Rounded.ChildCare, onOpenKidsVoices, "more_kids_voices") }
             item { MoreMenuRow("الأدعية الجامعة", "أدعية من القرآن والسنة حسب الفئة", Icons.Rounded.VolunteerActivism, onOpenDuas, "more_duas") }
+            item { MoreMenuRow("التعليم (فيديو وشرح مصوّر)", "الصلاة، الوضوء، الزكاة، الصدقات، الصيام", Icons.Rounded.PlayLesson, onOpenEducation, "more_education") }
             item { MoreMenuRow("العلم والحديث والسيرة", "الأربعون النووية، رياض الصالحين، والسيرة النبوية", Icons.Rounded.School, onOpenLearning, "more_learning") }
             item {
                 MoreMenuRow(

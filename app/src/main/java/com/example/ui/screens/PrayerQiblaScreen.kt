@@ -443,8 +443,10 @@ fun PrayerQiblaScreen(
                         }
                     }
 
-                    // Individual Prayer Times
+                    // Individual Prayer Times (with manual Adhan play/stop button per obligatory prayer)
                     items(schedule.prayers, key = { it.id }) { prayer ->
+                        val isObligatory = AdhanSequence.isObligatoryPrayer(prayer.id)
+                        val isThisPrayerPlaying = adhanState.isActive && adhanState.prayerId.equals(prayer.id, ignoreCase = true)
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(18.dp),
@@ -456,31 +458,32 @@ fun PrayerQiblaScreen(
                                 }
                             ),
                             border = BorderStroke(
-                                width = if (prayer.isNext) 1.5.dp else 1.dp,
-                                color = if (prayer.isNext) GoldPrimary else MaterialTheme.colorScheme.outlineVariant
+                                width = if (prayer.isNext || isThisPrayerPlaying) 1.5.dp else 1.dp,
+                                color = if (prayer.isNext || isThisPrayerPlaying) GoldPrimary else MaterialTheme.colorScheme.outlineVariant
                             )
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                                    .padding(start = 16.dp, end = if (isObligatory) 6.dp else 18.dp, top = 8.dp, bottom = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
                                 ) {
                                     Box(
                                         modifier = Modifier
                                             .size(10.dp)
                                             .clip(CircleShape)
-                                            .background(if (prayer.isNext) GoldPrimary else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                                            .background(if (prayer.isNext || isThisPrayerPlaying) GoldPrimary else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
                                     )
                                     Text(
                                         text = prayer.nameAr,
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = if (prayer.isNext) FontWeight.Bold else FontWeight.Medium,
+                                        fontWeight = if (prayer.isNext || isThisPrayerPlaying) FontWeight.Bold else FontWeight.Medium,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     if (prayer.isNext) {
@@ -497,12 +500,47 @@ fun PrayerQiblaScreen(
                                         }
                                     }
                                 }
-                                Text(
-                                    text = PrayerTimeCalculator.formatTimeAr(prayer.timeMillis, tz),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (prayer.isNext) EmeraldDeep else MaterialTheme.colorScheme.primary
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = PrayerTimeCalculator.formatTimeAr(prayer.timeMillis, tz),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (prayer.isNext) EmeraldDeep else MaterialTheme.colorScheme.primary
+                                    )
+                                    if (isObligatory) {
+                                        IconButton(
+                                            onClick = {
+                                                if (isThisPrayerPlaying) {
+                                                    context.startService(AdhanPlaybackService.stopIntent(context))
+                                                } else {
+                                                    ContextCompat.startForegroundService(
+                                                        context,
+                                                        AdhanPlaybackService.startIntent(context, prayer.id)
+                                                    )
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("prayer_play_adhan_${prayer.id}")
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (isThisPrayerPlaying) MaterialTheme.colorScheme.error else EmeraldDeep),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isThisPrayerPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                                    contentDescription = if (isThisPrayerPlaying) "إيقاف أذان ${prayer.nameAr}" else "تشغيل أذان ${prayer.nameAr}",
+                                                    tint = if (isThisPrayerPlaying) Color.White else GoldBright,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -543,7 +581,7 @@ fun PrayerQiblaScreen(
                                                 fontWeight = FontWeight.Bold
                                             )
                                             Text(
-                                                text = "الإعلان ثم الأذان الكامل ثم دعاء ما بعد الأذان",
+                                                text = "الأذان الكامل ثم دعاء ما بعد الأذان بصوت بشري حقيقي (بدون صوت آلي)",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )

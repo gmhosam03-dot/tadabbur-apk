@@ -22,10 +22,12 @@ data class AdhanPlaybackState(
 )
 
 /**
- * Single source of truth for the exact 3-stage sequential Adhan workflow:
- *   1. ANNOUNCEMENT  — exact phrase: "حان الآن وقت أذان الفجر / الظهر / العصر / المغرب / العشاء"
- *   2. FULL_ADHAN    — complete authentic Adhan (Fajr includes "الصلاة خير من النوم")
- *   3. POST_ADHAN_DUA — exact post-Adhan dua with zero extra speech or delay
+ * Single source of truth for the Adhan workflow using ONLY real human Arabic recordings
+ * (zero AI / TextToSpeech anywhere in the app):
+ *   - Announcement text is displayed prominently in the lock-screen notification & live banner
+ *     (and supports an optional real human MP3 via [rawAnnouncementResId] when available).
+ *   - FULL_ADHAN     — complete real human Adhan (Fajr includes "الصلاة خير من النوم")
+ *   - POST_ADHAN_DUA — complete real human post-Adhan dua immediately after Adhan finishes
  */
 object AdhanSequence {
 
@@ -34,8 +36,8 @@ object AdhanSequence {
 
     val OBLIGATORY_PRAYER_IDS: List<String> = listOf("fajr", "dhuhr", "asr", "maghrib", "isha")
 
-    val ORDERED_ACTIVE_STAGES: List<AdhanStage> = listOf(
-        AdhanStage.ANNOUNCEMENT,
+    // Strictly real human audio stages (ZERO AI/TTS)
+    val ORDERED_AUDIO_STAGES: List<AdhanStage> = listOf(
         AdhanStage.FULL_ADHAN,
         AdhanStage.POST_ADHAN_DUA
     )
@@ -51,7 +53,7 @@ object AdhanSequence {
         _state.value = AdhanPlaybackState()
     }
 
-    fun isObligatoryPrayer(prayerId: String): Boolean = prayerId in OBLIGATORY_PRAYER_IDS
+    fun isObligatoryPrayer(prayerId: String): Boolean = prayerId.lowercase() in OBLIGATORY_PRAYER_IDS
 
     fun prayerNameAr(prayerId: String): String = when (prayerId.lowercase()) {
         "fajr" -> "الفجر"
@@ -71,6 +73,13 @@ object AdhanSequence {
         else -> "حان الآن وقت أذان ${prayerNameAr(prayerId)}"
     }
 
+    /**
+     * Hook for optional real human male announcement recordings (never AI/TTS).
+     * Returns null when no standalone real human recording is bundled so we strictly
+     * honor the zero-AI-voice guarantee.
+     */
+    fun rawAnnouncementResId(prayerId: String): Int? = null
+
     fun rawAdhanResId(prayerId: String): Int =
         if (prayerId.equals("fajr", ignoreCase = true)) R.raw.adhan_fajr else R.raw.adhan_full
 
@@ -89,7 +98,7 @@ object AdhanSequence {
     }
 
     fun nextStage(current: AdhanStage): AdhanStage = when (current) {
-        AdhanStage.IDLE -> AdhanStage.ANNOUNCEMENT
+        AdhanStage.IDLE -> AdhanStage.FULL_ADHAN
         AdhanStage.ANNOUNCEMENT -> AdhanStage.FULL_ADHAN
         AdhanStage.FULL_ADHAN -> AdhanStage.POST_ADHAN_DUA
         AdhanStage.POST_ADHAN_DUA -> AdhanStage.COMPLETED

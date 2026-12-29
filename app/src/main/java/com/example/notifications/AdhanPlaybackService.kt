@@ -10,47 +10,53 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.TadabborApp
+import com.example.audio.AudioVolumeHelper
 import com.example.audio.PlaybackSharedState
-import java.util.Locale
-import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Dedicated Foreground Service that plays the exact 3-stage Adhan sequence offline and
- * reliably even when the app is closed or the screen is locked:
- *   1. Exact prayer announcement ("حان الآن وقت أذان <الصلاة>") via Arabic TTS
- *   2. Full authentic Adhan MP3 (Fajr or standard) pre-prepared for 0 ms handoff
- *   3. Authentic post-Adhan Dua MP3 pre-prepared for 0 ms handoff
+ * Dedicated Foreground Service that plays ONLY real human Arabic recordings (ZERO AI/TTS):
+ *   1. Displays exact prayer announcement ("حان الآن وقت أذان <الصلاة>") in notification & UI
+ *      (and plays a real human announcement MP3 if provided via [AdhanSequence.rawAnnouncementResId]).
+ *   2. Plays full authentic Adhan MP3 (Fajr or standard) LOUD & crystal-clear with hardware
+ *      [LoudnessEnhancer] driven by the user's Master Volume Slider.
+ *   3. Immediately plays the real human post-Adhan Dua MP3 with 0 ms gap.
  *
- * Guarantees single audio output (pauses Quran playback immediately & acquires exclusive
- * audio focus), zero delay between stages, and zero overlap.
+ * Works seamlessly when the app is closed or the screen is locked via WakeLock + ALARM audio focus.
  */
 class AdhanPlaybackService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val runGeneration = AtomicInteger(0)
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var audioManager: AudioManager? = null
     private var focusRequest: AudioFocusRequest? = null
 
-    private var tts: TextToSpeech? = null
+    private var announcementPlayer: MediaPlayer? = null
     private var adhanPlayer: MediaPlayer? = null
     private var duaPlayer: MediaPlayer? = null
+    private var activeEnhancer: LoudnessEnhancer? = null
 
     private var currentPrayerId: String = "fajr"
-    private var stageTransitioned = AtomicBoolean(false)
-    private var ttsFallbackRunnable: Runnable? = null
+    @Volatile
+    private var volumeLevel: Float = AudioVolumeHelper.DEFAULT_VOLUME
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -58,6 +64,17 @@ class AdhanPlaybackService : Service() {
         super.onCreate()
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         NotificationScheduler.ensureChannels(this)
+        // Observe live volume slider changes while Adhan is playing
+        serviceScope.launch(Dispatchers.Main.immediate) {
+            AudioVolumeHelper.volume.collect { level ->
+                volumeLevel = level
+                val gain = AudioVolumeHelper.computePlayerGain(level)
+                listOf(announcementPlayer, adhanPlayer, duaPlayer).forEach { mp ->
+                    if (mp != null) runCatching { mp.setVolume(gain, gain) }
+                }
+                AudioVolumeHelper.updateEnhancer(activeEnhancer, level)
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -69,32 +86,41 @@ class AdhanPlaybackService : Service() {
         val prayerId = intent?.getStringExtra(EXTRA_PRAYER_ID)?.lowercase()
             ?.takeIf { AdhanSequence.isObligatoryPrayer(it) } ?: "fajr"
 
-        // Start foreground immediately to satisfy Android 8+ requirements with zero ANR risk
+        // Immediate foreground notification so Android never kills the service
         startForeground(
             NOTIFICATION_ID,
             buildNotification(
                 prayerId = prayerId,
-                stage = AdhanStage.ANNOUNCEMENT,
-                contentText = AdhanSequence.announcementText(prayerId)
+                contentText = AdhanSequence.stageLabelAr(AdhanStage.FULL_ADHAN, prayerId)
             )
         )
 
-        startSequence(prayerId)
+        val gen = runGeneration.incrementAndGet()
+        serviceScope.launch {
+            val app = application as? TadabborApp
+            val loadedVolume = if (app != null) AudioVolumeHelper.loadSavedVolume(app) else AudioVolumeHelper.currentVolume()
+            mainHandler.post {
+                if (runGeneration.get() == gen) {
+                    volumeLevel = loadedVolume
+                    startSequence(prayerId, gen)
+                }
+            }
+        }
         return START_NOT_STICKY
     }
 
-    private fun startSequence(prayerId: String) {
-        val gen = runGeneration.incrementAndGet()
-        releaseMediaAndTts()
+    private fun startSequence(prayerId: String, gen: Int) {
+        releaseAllPlayers()
         currentPrayerId = prayerId
-        stageTransitioned.set(false)
 
-        // Pause any running Quran recitation (Sheikh or Child) immediately — zero overlap
+        // Stop any active Quran recitation or Salawat immediately — zero overlapping audio
         PlaybackSharedState.requestPauseForAdhan()
+        runCatching { stopService(Intent(this, SalawatPlaybackService::class.java)) }
+
         acquireWakeLock()
         requestExclusiveAudioFocus()
 
-        // Pre-prepare Stage 2 (full Adhan) immediately so Stage 1 -> Stage 2 has 0 ms latency
+        // Pre-prepare full Adhan AND post-Adhan Dua immediately so transitions have 0 ms gap
         adhanPlayer = createRawPlayer(
             resId = AdhanSequence.rawAdhanResId(prayerId),
             onCompletion = {
@@ -109,139 +135,43 @@ class AdhanPlaybackService : Service() {
             }
         )
 
-        // Begin Stage 1: Exact announcement phrase
-        updateStageUiAndNotification(
-            prayerId = prayerId,
-            stage = AdhanStage.ANNOUNCEMENT,
-            contentText = AdhanSequence.announcementText(prayerId)
-        )
-
-        startAnnouncementStage(prayerId, gen)
-    }
-
-    private fun startAnnouncementStage(prayerId: String, gen: Int) {
-        val announcement = AdhanSequence.announcementText(prayerId)
-        val utteranceId = "adhan_announce_$gen"
-
-        // Safety fallback so a device without an Arabic TTS voice pack never silences the Adhan
-        val timeoutRunnable = Runnable {
-            if (runGeneration.get() == gen && stageTransitioned.compareAndSet(false, true)) {
-                shutdownTtsOnly()
-                startFullAdhanStage(gen)
-            }
-        }
-        ttsFallbackRunnable = timeoutRunnable
-        mainHandler.postDelayed(timeoutRunnable, TTS_INIT_TIMEOUT_MS)
-
-        try {
-            tts = TextToSpeech(applicationContext) { status ->
-                mainHandler.post {
-                    if (runGeneration.get() != gen || stageTransitioned.get()) {
-                        return@post
+        val realAnnouncementRes = AdhanSequence.rawAnnouncementResId(prayerId)
+        if (realAnnouncementRes != null) {
+            announcementPlayer = createRawPlayer(
+                resId = realAnnouncementRes,
+                onCompletion = {
+                    if (runGeneration.get() == gen) {
+                        startFullAdhanStage(gen)
                     }
-                    val engine = tts
-                    if (status != TextToSpeech.SUCCESS || engine == null) {
-                        cancelTtsFallback()
-                        if (stageTransitioned.compareAndSet(false, true)) {
-                            shutdownTtsOnly()
-                            startFullAdhanStage(gen)
-                        }
-                        return@post
-                    }
-
-                    val langResult = selectArabicLocale(engine)
-                    if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
-                        cancelTtsFallback()
-                        if (stageTransitioned.compareAndSet(false, true)) {
-                            shutdownTtsOnly()
-                            startFullAdhanStage(gen)
-                        }
-                        return@post
-                    }
-
-                    engine.setAudioAttributes(buildAdhanAudioAttributes())
-                    engine.setSpeechRate(0.95f)
-                    engine.setPitch(1.0f)
-                    engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(id: String?) {
-                            // Extend safety timeout while announcement is actively speaking
-                            if (id == utteranceId && runGeneration.get() == gen) {
-                                mainHandler.post {
-                                    cancelTtsFallback()
-                                    val speakingTimeout = Runnable {
-                                        if (runGeneration.get() == gen && stageTransitioned.compareAndSet(false, true)) {
-                                            shutdownTtsOnly()
-                                            startFullAdhanStage(gen)
-                                        }
-                                    }
-                                    ttsFallbackRunnable = speakingTimeout
-                                    mainHandler.postDelayed(speakingTimeout, TTS_MAX_SPEAK_MS)
-                                }
-                            }
-                        }
-
-                        override fun onDone(id: String?) {
-                            if (id == utteranceId && runGeneration.get() == gen) {
-                                mainHandler.post {
-                                    cancelTtsFallback()
-                                    if (stageTransitioned.compareAndSet(false, true)) {
-                                        shutdownTtsOnly()
-                                        startFullAdhanStage(gen)
-                                    }
-                                }
-                            }
-                        }
-
-                        @Deprecated("Deprecated in Java")
-                        override fun onError(id: String?) {
-                            if (id == utteranceId && runGeneration.get() == gen) {
-                                mainHandler.post {
-                                    cancelTtsFallback()
-                                    if (stageTransitioned.compareAndSet(false, true)) {
-                                        shutdownTtsOnly()
-                                        startFullAdhanStage(gen)
-                                    }
-                                }
-                            }
-                        }
-
-                        override fun onError(id: String?, errorCode: Int) {
-                            if (id == utteranceId && runGeneration.get() == gen) {
-                                mainHandler.post {
-                                    cancelTtsFallback()
-                                    if (stageTransitioned.compareAndSet(false, true)) {
-                                        shutdownTtsOnly()
-                                        startFullAdhanStage(gen)
-                                    }
-                                }
-                            }
-                        }
-                    })
-
-                    val speakCode = engine.speak(announcement, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-                    if (speakCode != TextToSpeech.SUCCESS) {
-                        cancelTtsFallback()
-                        if (stageTransitioned.compareAndSet(false, true)) {
-                            shutdownTtsOnly()
-                            startFullAdhanStage(gen)
-                        }
+                },
+                onError = {
+                    if (runGeneration.get() == gen) {
+                        startFullAdhanStage(gen)
                     }
                 }
-            }
-        } catch (_: Exception) {
-            cancelTtsFallback()
-            if (stageTransitioned.compareAndSet(false, true)) {
-                shutdownTtsOnly()
-                startFullAdhanStage(gen)
+            )
+            if (announcementPlayer != null) {
+                updateStageUiAndNotification(
+                    prayerId = prayerId,
+                    stage = AdhanStage.ANNOUNCEMENT,
+                    contentText = AdhanSequence.announcementText(prayerId)
+                )
+                applyActiveLoudness(announcementPlayer)
+                runCatching { announcementPlayer?.start() }.onFailure { startFullAdhanStage(gen) }
+                return
             }
         }
+
+        // Start real human full Adhan immediately (zero AI/TTS)
+        startFullAdhanStage(gen)
     }
 
     private fun startFullAdhanStage(gen: Int) {
         if (runGeneration.get() != gen) return
+        announcementPlayer?.let { runCatching { it.release() } }
+        announcementPlayer = null
 
-        // Pre-prepare Stage 3 (Post-Adhan Dua) right now so Stage 2 -> Stage 3 has 0 ms latency
-        duaPlayer?.release()
+        duaPlayer?.let { runCatching { it.release() } }
         duaPlayer = createRawPlayer(
             resId = AdhanSequence.rawDuaResId(),
             onCompletion = {
@@ -267,19 +197,13 @@ class AdhanPlaybackService : Service() {
             startPostAdhanDuaStage(gen)
             return
         }
-        try {
-            player.start()
-        } catch (_: Exception) {
-            startPostAdhanDuaStage(gen)
-        }
+        applyActiveLoudness(player)
+        runCatching { player.start() }.onFailure { startPostAdhanDuaStage(gen) }
     }
 
     private fun startPostAdhanDuaStage(gen: Int) {
         if (runGeneration.get() != gen) return
-
-        adhanPlayer?.let { p ->
-            runCatching { p.release() }
-        }
+        adhanPlayer?.let { runCatching { it.release() } }
         adhanPlayer = null
 
         updateStageUiAndNotification(
@@ -293,11 +217,15 @@ class AdhanPlaybackService : Service() {
             completeAndStop(gen)
             return
         }
-        try {
-            player.start()
-        } catch (_: Exception) {
-            completeAndStop(gen)
-        }
+        applyActiveLoudness(player)
+        runCatching { player.start() }.onFailure { completeAndStop(gen) }
+    }
+
+    private fun applyActiveLoudness(player: MediaPlayer?) {
+        AudioVolumeHelper.releaseEnhancer(activeEnhancer)
+        activeEnhancer = null
+        if (player == null) return
+        activeEnhancer = AudioVolumeHelper.applyToMediaPlayer(player, volumeLevel)
     }
 
     private fun completeAndStop(gen: Int) {
@@ -316,8 +244,7 @@ class AdhanPlaybackService : Service() {
 
     private fun stopSequenceAndSelf(preserveCompletedState: Boolean = false) {
         runGeneration.incrementAndGet()
-        cancelTtsFallback()
-        releaseMediaAndTts()
+        releaseAllPlayers()
         abandonAudioFocus()
         releaseWakeLock()
         if (!preserveCompletedState) {
@@ -340,6 +267,8 @@ class AdhanPlaybackService : Service() {
             afd.use {
                 mp.setDataSource(it.fileDescriptor, it.startOffset, it.length)
             }
+            val gain = AudioVolumeHelper.computePlayerGain(volumeLevel)
+            mp.setVolume(gain, gain)
             mp.setOnCompletionListener {
                 mainHandler.post { onCompletion() }
             }
@@ -360,16 +289,6 @@ class AdhanPlaybackService : Service() {
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 
-    private fun selectArabicLocale(engine: TextToSpeech): Int {
-        val egypt = Locale.forLanguageTag("ar-EG")
-        val resEgypt = engine.isLanguageAvailable(egypt)
-        if (resEgypt >= TextToSpeech.LANG_AVAILABLE) {
-            return engine.setLanguage(egypt)
-        }
-        val genericAr = Locale.forLanguageTag("ar")
-        return engine.setLanguage(genericAr)
-    }
-
     private fun updateStageUiAndNotification(
         prayerId: String,
         stage: AdhanStage,
@@ -385,12 +304,11 @@ class AdhanPlaybackService : Service() {
             )
         )
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIFICATION_ID, buildNotification(prayerId, stage, contentText))
+        nm.notify(NOTIFICATION_ID, buildNotification(prayerId, contentText))
     }
 
     private fun buildNotification(
         prayerId: String,
-        stage: AdhanStage,
         contentText: String
     ): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
@@ -427,7 +345,7 @@ class AdhanPlaybackService : Service() {
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
-            .setSilent(true) // Audio is played directly by this service so zero overlap with notification tone
+            .setSilent(true)
             .setContentIntent(openPi)
             .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
@@ -488,22 +406,11 @@ class AdhanPlaybackService : Service() {
         }
     }
 
-    private fun cancelTtsFallback() {
-        ttsFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
-        ttsFallbackRunnable = null
-    }
-
-    private fun shutdownTtsOnly() {
-        tts?.let { engine ->
-            runCatching { engine.stop() }
-            runCatching { engine.shutdown() }
-        }
-        tts = null
-    }
-
-    private fun releaseMediaAndTts() {
-        cancelTtsFallback()
-        shutdownTtsOnly()
+    private fun releaseAllPlayers() {
+        AudioVolumeHelper.releaseEnhancer(activeEnhancer)
+        activeEnhancer = null
+        announcementPlayer?.let { runCatching { it.release() } }
+        announcementPlayer = null
         adhanPlayer?.let { runCatching { it.release() } }
         adhanPlayer = null
         duaPlayer?.let { runCatching { it.release() } }
@@ -512,9 +419,10 @@ class AdhanPlaybackService : Service() {
 
     override fun onDestroy() {
         runGeneration.incrementAndGet()
-        releaseMediaAndTts()
+        releaseAllPlayers()
         abandonAudioFocus()
         releaseWakeLock()
+        serviceScope.cancel()
         super.onDestroy()
     }
 
@@ -528,8 +436,6 @@ class AdhanPlaybackService : Service() {
         private const val REQ_STOP = 4211
 
         private const val WAKELOCK_TIMEOUT_MS = 5 * 60_000L
-        private const val TTS_INIT_TIMEOUT_MS = 2_500L
-        private const val TTS_MAX_SPEAK_MS = 10_000L
 
         fun startIntent(context: Context, prayerId: String): Intent =
             Intent(context, AdhanPlaybackService::class.java).apply {
