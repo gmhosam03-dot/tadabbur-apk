@@ -1,32 +1,43 @@
-name: Build Debug APK
+name: Build Tadabbur APK
 
 on:
   push:
     branches:
       - main
+      - master
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  build-debug-apk:
+  build-apk:
+    name: Build & Publish Debug APK
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21 (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
           cache: gradle
-      - name: Install Android SDK components and accept licenses
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android 37 SDK components
         run: |
           yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" || true
+          sdkmanager "platform-tools" "build-tools;37.0.0" || true
+          if ! sdkmanager "platforms;android-37.0"; then
+            sdkmanager "platforms;android-37"
+          fi
 
       - name: Prepare debug keystore
         run: |
@@ -50,11 +61,32 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --stacktrace
+        run: ./gradlew assembleDebug --stacktrace --no-daemon
 
-      - name: Upload Debug APK artifact
+      - name: Prepare APK for download
+        run: |
+          mkdir -p dist
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/tadabbur.apk
+          ls -lh dist/tadabbur.apk
+
+      - name: Upload APK to Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: tadabbur-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: dist/tadabbur.apk
+          retention-days: 90
           if-no-files-found: error
+
+      - name: Publish APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: "${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}"
+          name: "${{ startsWith(github.ref, 'refs/tags/') && format('تدبر {0}', github.ref_name) || 'تدبر — أحدث نسخة APK' }}"
+          body: |
+            نسخة APK الجاهزة للتنزيل والتثبيت المباشر على أندرويد.
+            اضغط على ملف **tadabbur.apk** بالأسفل للتنزيل المباشر بدون فك ضغط.
+          files: dist/tadabbur.apk
+          prerelease: false
+          make_latest: 'true'
+          fail_on_unmatched_files: true
