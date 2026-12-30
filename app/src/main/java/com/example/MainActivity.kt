@@ -65,6 +65,7 @@ import com.example.ui.screens.LearningScreen
 import com.example.ui.screens.MoreHubScreen
 import com.example.ui.screens.NamesOfAllahScreen
 import com.example.ui.screens.PrayerQiblaScreen
+import com.example.ui.screens.ProphetsStoriesScreen
 import com.example.ui.screens.QuranListScreen
 import com.example.ui.screens.RecitersHubMode
 import com.example.ui.screens.RecitersHubScreen
@@ -94,7 +95,7 @@ private enum class TopTab(
 }
 
 private enum class SubScreen {
-    NONE, SURAH_READER, SHEIKHS_VOICES, KIDS_VOICES, TASBEEH, SALAWAT, NAMES, DUAS, EDUCATION, LEARNING, CALENDAR, SETTINGS, ABOUT
+    NONE, SURAH_READER, SHEIKHS_VOICES, KIDS_VOICES, TASBEEH, SALAWAT, NAMES, DUAS, EDUCATION, PROPHETS_STORIES, LEARNING, CALENDAR, SETTINGS, ABOUT
 }
 
 class MainActivity : ComponentActivity() {
@@ -396,6 +397,7 @@ private fun TadabborRoot(
                         SubScreen.NAMES -> NamesOfAllahScreen(onBack = { subScreen = SubScreen.NONE })
                         SubScreen.DUAS -> DuasScreen(onBack = { subScreen = SubScreen.NONE })
                         SubScreen.EDUCATION -> EducationHubScreen(onBack = { subScreen = SubScreen.NONE })
+                        SubScreen.PROPHETS_STORIES -> ProphetsStoriesScreen(onBack = { subScreen = SubScreen.NONE })
                         SubScreen.LEARNING -> {
                             val nawawiHadiths by viewModel.nawawiHadiths.collectAsStateWithLifecycle()
                             val riyadHadiths by viewModel.riyadHadiths.collectAsStateWithLifecycle()
@@ -465,6 +467,7 @@ private fun TadabborRoot(
                                     onOpenQibla = openQibla,
                                     onOpenCalendar = { subScreen = SubScreen.CALENDAR },
                                     onOpenEducation = { subScreen = SubScreen.EDUCATION },
+                                    onOpenProphetsStories = { subScreen = SubScreen.PROPHETS_STORIES },
                                     onOpenLearning = { subScreen = SubScreen.LEARNING },
                                     onOpenSalawat = { subScreen = SubScreen.SALAWAT },
                                     onOpenNames = { subScreen = SubScreen.NAMES },
@@ -544,6 +547,7 @@ private fun TadabborRoot(
                                     tasbeehTodayCount = tasbeehToday,
                                     onOpenDuas = { subScreen = SubScreen.DUAS },
                                     onOpenEducation = { subScreen = SubScreen.EDUCATION },
+                                    onOpenProphetsStories = { subScreen = SubScreen.PROPHETS_STORIES },
                                     onOpenLearning = { subScreen = SubScreen.LEARNING },
                                     onOpenCalendar = { subScreen = SubScreen.CALENDAR },
                                     onOpenTasbeeh = { subScreen = SubScreen.TASBEEH },

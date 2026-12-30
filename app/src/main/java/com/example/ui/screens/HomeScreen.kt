@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.ChildCare
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Brightness4
@@ -138,6 +139,7 @@ fun HomeScreen(
     onOpenQibla: () -> Unit,
     onOpenCalendar: () -> Unit,
     onOpenEducation: () -> Unit,
+    onOpenProphetsStories: () -> Unit,
     onOpenLearning: () -> Unit,
     onOpenSalawat: () -> Unit,
     onOpenNames: () -> Unit,
@@ -845,6 +847,19 @@ fun HomeScreen(
                             Icons.Rounded.PlayLesson,
                             onOpenEducation,
                             "quick_education_button",
+                            Modifier.weight(1f).fillMaxHeight()
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        QuickActionTile(
+                            "قصص الأنبياء",
+                            "الأنبياء الـ ٢٥ كاملة ومبسّطة • بدون إنترنت",
+                            Icons.Rounded.AutoStories,
+                            onOpenProphetsStories,
+                            "quick_prophets_stories_button",
                             Modifier.weight(1f).fillMaxHeight()
                         )
                     }

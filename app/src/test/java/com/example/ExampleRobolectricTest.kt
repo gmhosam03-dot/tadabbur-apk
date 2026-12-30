@@ -16,9 +16,11 @@ import com.example.data.staticdata.DailyAyahsData
 import com.example.data.staticdata.DuasData
 import com.example.data.staticdata.EducationData
 import com.example.data.staticdata.NamesOfAllahData
+import com.example.data.staticdata.ProphetStoriesRepository
 import com.example.data.staticdata.SeeraAndEventsData
 import com.example.domain.ArabicNormalizer
 import com.example.domain.PrayerTimeCalculator
+import com.example.notifications.AdhanPlaybackService
 import com.example.notifications.AdhanSequence
 import com.example.notifications.AdhanStage
 import com.example.notifications.NotificationScheduler
@@ -357,6 +359,9 @@ class TadabborVerificationTest {
         assertEquals(0, AudioVolumeHelper.computeExtraGainMb(0.5f))
         assertEquals(1000, AudioVolumeHelper.computeExtraGainMb(0.75f))
         assertEquals(2000, AudioVolumeHelper.computeExtraGainMb(1.0f))
+        assertEquals(0f, AdhanPlaybackService.resolveAdhanStartVolume(0f), 0.001f)
+        assertEquals(1.0f, AdhanPlaybackService.resolveAdhanStartVolume(0.5f), 0.001f)
+        assertEquals(1.0f, AdhanPlaybackService.resolveAdhanStartVolume(1.0f), 0.001f)
     }
 
     @Test
@@ -407,5 +412,45 @@ class TadabborVerificationTest {
             "شكوى من تطبيق قرية الإسلام:\nالصوت واطي في الأذان",
             parsed.getQueryParameter("text")
         )
+    }
+
+    @Test
+    fun prophetsStories_containsAll25CompleteOfflineStoriesAndSearchWorks() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val stories = ProphetStoriesRepository.loadAll(context)
+        val expectedIds = listOf(
+            "adam", "idris", "nuh", "hud", "salih",
+            "ibrahim", "lut", "ismail", "ishaq", "yaqub",
+            "yusuf", "ayyub", "shuayb", "musa", "harun",
+            "dhulkifl", "dawud", "sulayman", "ilyas", "alyasa",
+            "yunus", "zakariya", "yahya", "isa", "muhammad"
+        )
+        assertEquals(25, stories.size)
+        assertEquals(expectedIds, stories.map { it.id })
+        assertEquals((1..25).toList(), stories.map { it.order })
+
+        stories.forEach { story ->
+            assertTrue("Empty name for ${story.id}", story.name.isNotBlank())
+            assertTrue("Empty shortName for ${story.id}", story.shortName.isNotBlank())
+            assertTrue("Empty title for ${story.id}", story.title.isNotBlank())
+            assertTrue("Empty summary for ${story.id}", story.summary.isNotBlank())
+            assertTrue("Empty surahs for ${story.id}", story.surahs.isNotBlank())
+            assertTrue("Too few sections for ${story.id}", story.sections.size >= 3)
+            story.sections.forEach { sec ->
+                assertTrue("Empty section heading in ${story.id}", sec.heading.isNotBlank())
+                assertTrue("Section body too short in ${story.id}", sec.body.length >= 80)
+            }
+            assertTrue("Too few lessons for ${story.id}", story.lessons.size >= 3)
+        }
+
+        // Arabic-normalized search verification (exact/name matches ranked first)
+        assertEquals("adam", ProphetStoriesRepository.search(stories, "ادم").firstOrNull()?.id)
+        assertEquals("ibrahim", ProphetStoriesRepository.search(stories, "ابراهيم").firstOrNull()?.id)
+        assertEquals("musa", ProphetStoriesRepository.search(stories, "موسي").firstOrNull()?.id)
+        assertEquals("yusuf", ProphetStoriesRepository.search(stories, "يوسف").firstOrNull()?.id)
+        assertEquals("dhulkifl", ProphetStoriesRepository.search(stories, "الكفل").firstOrNull()?.id)
+        assertEquals("muhammad", ProphetStoriesRepository.search(stories, "محمد").firstOrNull()?.id)
+        assertEquals("adam", ProphetStoriesRepository.search(stories, "ابو البشر").firstOrNull()?.id)
+        assertEquals(25, ProphetStoriesRepository.search(stories, "   ").size)
     }
 }

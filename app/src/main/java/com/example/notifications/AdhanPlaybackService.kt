@@ -26,6 +26,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -55,6 +56,7 @@ class AdhanPlaybackService : Service() {
     private var activeEnhancer: LoudnessEnhancer? = null
 
     private var currentPrayerId: String = "fajr"
+    private var previousAlarmVolume: Int? = null
     @Volatile
     private var volumeLevel: Float = AudioVolumeHelper.DEFAULT_VOLUME
 
@@ -67,6 +69,9 @@ class AdhanPlaybackService : Service() {
         // Observe live volume slider changes while Adhan is playing
         serviceScope.launch(Dispatchers.Main.immediate) {
             AudioVolumeHelper.volume.collect { level ->
+                if (adhanPlayer == null && announcementPlayer == null && duaPlayer == null) {
+                    return@collect
+                }
                 volumeLevel = level
                 val gain = AudioVolumeHelper.computePlayerGain(level)
                 listOf(announcementPlayer, adhanPlayer, duaPlayer).forEach { mp ->
@@ -98,10 +103,16 @@ class AdhanPlaybackService : Service() {
         val gen = runGeneration.incrementAndGet()
         serviceScope.launch {
             val app = application as? TadabborApp
-            val loadedVolume = if (app != null) AudioVolumeHelper.loadSavedVolume(app) else AudioVolumeHelper.currentVolume()
+            val loadedVolume = if (app != null) {
+                runCatching {
+                    app.container.preferencesRepository.preferencesFlow.first().masterVolume
+                }.getOrDefault(AudioVolumeHelper.DEFAULT_VOLUME).coerceIn(0f, 1f)
+            } else {
+                AudioVolumeHelper.currentVolume()
+            }
             mainHandler.post {
                 if (runGeneration.get() == gen) {
-                    volumeLevel = loadedVolume
+                    volumeLevel = resolveAdhanStartVolume(loadedVolume)
                     startSequence(prayerId, gen)
                 }
             }
@@ -119,6 +130,7 @@ class AdhanPlaybackService : Service() {
 
         acquireWakeLock()
         requestExclusiveAudioFocus()
+        boostAlarmStreamToMax()
 
         // Pre-prepare full Adhan AND post-Adhan Dua immediately so transitions have 0 ms gap
         adhanPlayer = createRawPlayer(
@@ -257,6 +269,7 @@ class AdhanPlaybackService : Service() {
     private fun stopSequenceAndSelf(preserveCompletedState: Boolean = false) {
         runGeneration.incrementAndGet()
         releaseAllPlayers()
+        restoreAlarmStreamVolume()
         abandonAudioFocus()
         releaseWakeLock()
         if (!preserveCompletedState) {
@@ -419,6 +432,31 @@ class AdhanPlaybackService : Service() {
         }
     }
 
+    private fun boostAlarmStreamToMax() {
+        val am = audioManager ?: return
+        if (volumeLevel <= 0.01f) return
+        runCatching {
+            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+            val currentVol = am.getStreamVolume(AudioManager.STREAM_ALARM)
+            if (previousAlarmVolume == null && currentVol < maxVol) {
+                previousAlarmVolume = currentVol
+            }
+            if (currentVol < maxVol) {
+                am.setStreamVolume(AudioManager.STREAM_ALARM, maxVol, 0)
+            }
+        }
+    }
+
+    private fun restoreAlarmStreamVolume() {
+        val saved = previousAlarmVolume ?: return
+        previousAlarmVolume = null
+        val am = audioManager ?: return
+        runCatching {
+            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+            am.setStreamVolume(AudioManager.STREAM_ALARM, saved.coerceIn(0, maxVol), 0)
+        }
+    }
+
     private fun releaseAllPlayers() {
         AudioVolumeHelper.releaseEnhancer(activeEnhancer)
         activeEnhancer = null
@@ -433,6 +471,7 @@ class AdhanPlaybackService : Service() {
     override fun onDestroy() {
         runGeneration.incrementAndGet()
         releaseAllPlayers()
+        restoreAlarmStreamVolume()
         abandonAudioFocus()
         releaseWakeLock()
         serviceScope.cancel()
@@ -449,6 +488,10 @@ class AdhanPlaybackService : Service() {
         private const val REQ_STOP = 4211
 
         private const val WAKELOCK_TIMEOUT_MS = 10 * 60_000L
+
+        /** Plays Adhan at full max level (1.0f + 20 dB) whenever it isn't explicitly muted. */
+        fun resolveAdhanStartVolume(sliderLevel: Float): Float =
+            if (sliderLevel.coerceIn(0f, 1f) <= 0.01f) 0f else 1.0f
 
         fun startIntent(context: Context, prayerId: String): Intent =
             Intent(context, AdhanPlaybackService::class.java).apply {
