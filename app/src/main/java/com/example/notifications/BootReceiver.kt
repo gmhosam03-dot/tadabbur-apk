@@ -32,7 +32,18 @@ class BootReceiver : BroadcastReceiver() {
                     latitude = prefs.latitude,
                     longitude = prefs.longitude,
                     method = prefs.calculationMethod,
-                    timeZoneId = prefs.timeZoneId
+                    timeZoneId = prefs.timeZoneId,
+                    manualAdjustments = prefs.prayerManualAdjustments()
+                )
+                NotificationScheduler.schedulePreAdhanAlarms(
+                    context = context,
+                    enabled = prefs.prayerNotificationsEnabled,
+                    minutesBefore = prefs.preAdhanMinutesBefore,
+                    latitude = prefs.latitude,
+                    longitude = prefs.longitude,
+                    method = prefs.calculationMethod,
+                    timeZoneId = prefs.timeZoneId,
+                    manualAdjustments = prefs.prayerManualAdjustments()
                 )
             } finally {
                 pendingResult.finish()

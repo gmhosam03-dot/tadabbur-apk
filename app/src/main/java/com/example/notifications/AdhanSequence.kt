@@ -73,6 +73,22 @@ object AdhanSequence {
         else -> "حان الآن وقت أذان ${prayerNameAr(prayerId)}"
     }
 
+    /** Exact pre-Adhan reminder headline for all 5 obligatory prayers. */
+    fun preAdhanTitleAr(prayerId: String): String =
+        "حان الآن موعد الاستعداد لصلاة ${prayerNameAr(prayerId)}"
+
+    /** Exact Arabic pre-Adhan body text with proper Arabic singular/dual/plural phrasing. */
+    fun preAdhanBodyAr(prayerId: String, minutesBefore: Int): String {
+        val prayer = prayerNameAr(prayerId)
+        val remaining = when {
+            minutesBefore <= 1 -> "دقيقة واحدة"
+            minutesBefore == 2 -> "دقيقتان"
+            minutesBefore in 3..10 -> "${com.example.domain.ArabicNormalizer.toArabicDigits(minutesBefore)} دقائق"
+            else -> "${com.example.domain.ArabicNormalizer.toArabicDigits(minutesBefore)} دقيقة"
+        }
+        return "متبقٍ $remaining على أذان $prayer — توضأ واستعد للصلاة"
+    }
+
     /**
      * Hook for optional real human male announcement recordings (never AI/TTS).
      * Returns null when no standalone real human recording is bundled so we strictly

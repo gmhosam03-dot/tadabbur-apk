@@ -453,4 +453,132 @@ class TadabborVerificationTest {
         assertEquals("adam", ProphetStoriesRepository.search(stories, "ابو البشر").firstOrNull()?.id)
         assertEquals(25, ProphetStoriesRepository.search(stories, "   ").size)
     }
+
+    @Test
+    fun manualPrayerOffsets_shiftPrayerTimesAccuratelyAndClampBounds() {
+        val cairoTz = TimeZone.getTimeZone("Africa/Cairo")
+        val base = PrayerTimeCalculator.calculateForDate(
+            year = 2026, month1Based = 12, day = 28,
+            latitude = 30.0444, longitude = 31.2357,
+            method = CalculationMethod.EGYPT,
+            timeZone = cairoTz
+        )
+        val adjusted = PrayerTimeCalculator.calculateForDate(
+            year = 2026, month1Based = 12, day = 28,
+            latitude = 30.0444, longitude = 31.2357,
+            method = CalculationMethod.EGYPT,
+            timeZone = cairoTz,
+            manualAdjustments = mapOf("fajr" to 5, "dhuhr" to -3, "isha" to 120)
+        )
+        assertEquals(5L * 60_000L, adjusted[0].timeMillis - base[0].timeMillis) // Fajr +5m
+        assertEquals(0L, adjusted[1].timeMillis - base[1].timeMillis)            // Sunrise unchanged
+        assertEquals(-3L * 60_000L, adjusted[2].timeMillis - base[2].timeMillis) // Dhuhr -3m
+        assertEquals(60L * 60_000L, adjusted[5].timeMillis - base[5].timeMillis) // Isha clamped to +60m
+    }
+
+    @Test
+    fun prophetVideosOfflineManagerAndSheikhDownloadUrls_areValid() {
+        val episodes = com.example.data.staticdata.ProphetVideosData.episodes
+        assertEquals(29, episodes.size)
+        val ids = episodes.map { it.id }.toSet()
+        assertEquals("Duplicate episode IDs detected", episodes.size, ids.size)
+        episodes.forEach { ep ->
+            assertTrue("Invalid high URL for ${ep.id}", ep.highUrl.startsWith("https://archive.org/download/") && ep.highUrl.endsWith(".mp4"))
+            assertTrue("Invalid medium URL for ${ep.id}", ep.mediumUrl.startsWith("https://archive.org/download/") && ep.mediumUrl.endsWith(".mp4"))
+            assertTrue("Empty title for ${ep.id}", ep.titleAr.isNotBlank())
+            assertTrue("Non-positive size for ${ep.id}", ep.highSizeMb > 0 && ep.mediumSizeMb > 0)
+        }
+
+        // OfflineMediaManager key sanitization & target file paths stay inside app-private offline_media dir
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val k1 = com.example.audio.OfflineMediaManager.sanitizeKey("kids_kids.ahmad_misbahi_1")
+        val k2 = com.example.audio.OfflineMediaManager.sanitizeKey("kids_kids.ahmad_misbahi_2")
+        assertTrue(k1 != k2)
+        assertTrue(k1.matches(Regex("[a-z0-9._-]+")))
+        val target = com.example.audio.OfflineMediaManager.targetFile(context, "test/key:1", "mp4")
+        assertTrue(target.path.contains("offline_media") && target.name.endsWith(".mp4"))
+
+        // Video position JSON round-trip
+        val encoded = com.example.data.local.UserPreferencesRepository.encodeVideoPositions(
+            mapOf("ep_01_adam" to 125_000L, "ep_02_adam_sons" to 0L)
+        )
+        val decoded = com.example.data.local.UserPreferencesRepository.parseVideoPositions(encoded)
+        assertEquals(125_000L, decoded["ep_01_adam"])
+        assertEquals(null, decoded["ep_02_adam_sons"])
+
+        // Sheikh full-surah download URLs audit (17 verified mp3quran.net endpoints + Ayman Suwaid intentionally null)
+        val withFullSurah = Reciter.entries.filter { it.fullSurahAudioUrl(1) != null }
+        assertEquals(17, withFullSurah.size)
+        withFullSurah.forEach { r ->
+            val u = r.fullSurahAudioUrl(1)!!
+            assertTrue("Invalid mp3quran URL for ${r.id}", u.startsWith("https://") && u.endsWith("/001.mp3"))
+        }
+        assertEquals(null, Reciter.AYMAN_SUWAID.fullSurahAudioUrl(1))
+    }
+
+    @Test
+    fun preAdhanAlarmsAndRealHumanVoiceCatalogs_areValidAndZeroAi() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        // All 5 obligatory prayers have crisp Arabic pre-Adhan titles & bodies
+        listOf("fajr", "dhuhr", "asr", "maghrib", "isha").forEach { prayerId ->
+            val title = AdhanSequence.preAdhanTitleAr(prayerId)
+            assertTrue("Missing headline phrase for $prayerId", title.startsWith("حان الآن موعد الاستعداد لصلاة "))
+            assertTrue(AdhanSequence.preAdhanBodyAr(prayerId, 1).contains("دقيقة واحدة"))
+            assertTrue(AdhanSequence.preAdhanBodyAr(prayerId, 2).contains("دقيقتان"))
+            assertTrue(AdhanSequence.preAdhanBodyAr(prayerId, 5).contains("٥ دقائق"))
+            assertTrue(AdhanSequence.preAdhanBodyAr(prayerId, 15).contains("١٥ دقيقة"))
+        }
+
+        // Exact pre-Adhan trigger timing: exactly 5 min before each obligatory prayer (excluding Sunrise)
+        val cairoTz = TimeZone.getTimeZone("Africa/Cairo")
+        val lateNight = Calendar.getInstance(cairoTz).apply {
+            set(2026, Calendar.DECEMBER, 28, 22, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val prayers = NotificationScheduler.upcomingObligatoryPrayers(
+            latitude = 30.0444, longitude = 31.2357,
+            method = CalculationMethod.EGYPT, timeZone = cairoTz, nowMillis = lateNight
+        )
+        val preTriggers = NotificationScheduler.upcomingPreAdhanTriggers(
+            latitude = 30.0444, longitude = 31.2357,
+            method = CalculationMethod.EGYPT, timeZone = cairoTz, minutesBefore = 5, nowMillis = lateNight
+        )
+        assertEquals(5, preTriggers.size)
+        for (i in 0 until 5) {
+            assertEquals(prayers[i].id, preTriggers[i].first.id)
+            assertEquals(5L * 60_000L, prayers[i].timeMillis - preTriggers[i].second)
+        }
+        assertTrue(
+            NotificationScheduler.upcomingPreAdhanTriggers(
+                30.0444, 31.2357, CalculationMethod.EGYPT, cairoTz, minutesBefore = 0, nowMillis = lateNight
+            ).isEmpty()
+        )
+
+        // Real-human voice catalogs: unique IDs, valid HTTPS URLs, bundled defaults offline-ready
+        val muezzins = com.example.audio.AudioVoicesCatalog.adhanMuezzins
+        assertEquals(7, muezzins.size)
+        assertEquals(muezzins.size, muezzins.map { it.id }.toSet().size)
+        assertTrue(com.example.audio.AudioVoicesCatalog.isMuezzinReadyOffline(context, muezzins.first()))
+        assertTrue(muezzins.first().supportsFajrPhrase)
+        muezzins.filter { !it.isBundled }.forEach { m ->
+            assertTrue("Invalid URL for ${m.id}", m.remoteUrl?.startsWith("https://archive.org/download/") == true)
+        }
+        // Fajr fallback keeps bundled Fajr Adhan for non-Fajr muezzins
+        assertEquals(null, com.example.audio.AudioVoicesCatalog.resolveAdhanLocalFile(context, "nasser_qatami", "fajr", isPreview = false))
+
+        val duas = com.example.audio.AudioVoicesCatalog.duaVoices
+        assertEquals(2, duas.size)
+        assertEquals(duas.size, duas.map { it.id }.toSet().size)
+        assertTrue(com.example.audio.AudioVoicesCatalog.isDuaReadyOffline(context, duas.first()))
+
+        val salawatVoices = com.example.audio.AudioVoicesCatalog.salawatVoices
+        assertEquals(5, salawatVoices.size)
+        assertEquals(salawatVoices.size, salawatVoices.map { it.id }.toSet().size)
+        assertTrue(com.example.audio.AudioVoicesCatalog.isSalawatReadyOffline(context, salawatVoices.first()))
+        salawatVoices.filter { !it.isBundled }.forEach { v ->
+            assertTrue("Invalid URL for ${v.id}", v.remoteUrl?.startsWith("https://archive.org/download/") == true)
+        }
+        assertEquals(listOf(0, 5, 10, 20, 30, 60), com.example.audio.AudioVoicesCatalog.SALAWAT_INTERVAL_OPTIONS.map { it.first })
+    }
 }

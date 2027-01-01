@@ -1,4 +1,4 @@
-name: Build Tadabbur APK
+name: Build Tadabbur AAB & APK
 
 on:
   push:
@@ -13,8 +13,8 @@ permissions:
   contents: write
 
 jobs:
-  build-apk:
-    name: Build & Publish Debug APK
+  build-release:
+    name: Build & Publish AAB (Google Play) + APK
     runs-on: ubuntu-latest
 
     steps:
@@ -39,54 +39,89 @@ jobs:
             sdkmanager "platforms;android-37"
           fi
 
-      - name: Prepare debug keystore
+      - name: Prepare signing keystore
+        id: keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
-            else
-              keytool -genkeypair -noprompt \
-                -keystore debug.keystore \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > release.keystore
+            echo "Using release upload keystore for Google Play AAB & APK."
+          else
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
+            if [ ! -f debug.keystore ]; then
+              if [ -f debug.keystore.base64 ]; then
+                tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+              else
+                keytool -genkeypair -noprompt \
+                  -keystore debug.keystore \
+                  -storepass android \
+                  -alias androiddebugkey \
+                  -keypass android \
+                  -keyalg RSA \
+                  -keysize 2048 \
+                  -validity 10000 \
+                  -dname "CN=Android Debug,O=Android,C=US"
+              fi
             fi
+            echo "Release secrets not configured yet; building signed debug AAB & APK."
           fi
 
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --stacktrace --no-daemon
+      - name: Build AAB & APK (Release when secrets exist)
+        if: steps.keystore.outputs.mode == 'release'
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/release.keystore
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew bundleRelease assembleRelease --stacktrace --no-daemon
 
-      - name: Prepare APK for download
+      - name: Build AAB & APK (Debug fallback)
+        if: steps.keystore.outputs.mode == 'debug'
+        run: ./gradlew bundleDebug assembleDebug --stacktrace --no-daemon
+
+      - name: Collect AAB & APK artifacts
         run: |
           mkdir -p dist
-          test -s app/build/outputs/apk/debug/app-debug.apk
-          cp app/build/outputs/apk/debug/app-debug.apk dist/tadabbur.apk
-          ls -lh dist/tadabbur.apk
+          if [ "${{ steps.keystore.outputs.mode }}" = "release" ]; then
+            cp app/build/outputs/bundle/release/app-release.aab dist/tadabbur.aab
+            cp app/build/outputs/apk/release/app-release.apk dist/tadabbur.apk
+          else
+            cp app/build/outputs/bundle/debug/app-debug.aab dist/tadabbur.aab
+            cp app/build/outputs/apk/debug/app-debug.apk dist/tadabbur.apk
+          fi
+          test -s dist/tadabbur.aab
+          test -s dist/tadabbur.apk
+          ls -lh dist/
 
-      - name: Upload APK to Artifacts
+      - name: Upload AAB & APK to Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: tadabbur-apk
-          path: dist/tadabbur.apk
+          name: tadabbur-store-builds
+          path: |
+            dist/tadabbur.aab
+            dist/tadabbur.apk
           retention-days: 90
           if-no-files-found: error
 
-      - name: Publish APK to GitHub Releases
+      - name: Publish AAB & APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: "${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}"
-          name: "${{ startsWith(github.ref, 'refs/tags/') && format('تدبر {0}', github.ref_name) || 'تدبر — أحدث نسخة APK' }}"
+          name: "${{ startsWith(github.ref, 'refs/tags/') && format('تدبر {0}', github.ref_name) || 'تدبر — أحدث نسخة AAB و APK' }}"
           body: |
-            نسخة APK الجاهزة للتنزيل والتثبيت المباشر على أندرويد.
-            اضغط على ملف **tadabbur.apk** بالأسفل للتنزيل المباشر بدون فك ضغط.
-          files: dist/tadabbur.apk
+            ملفات النشر الرسمية لتطبيق **تدبر** (خالٍ تمامًا من الإعلانات — إعداد وتطوير: حسام عباس):
+            - **tadabbur.aab** — جاهز للرفع على Google Play Console.
+            - **tadabbur.apk** — جاهز للتثبيت المباشر والمتاجر البديلة.
+            - نوع التوقيع: `${{ steps.keystore.outputs.mode }}`
+          files: |
+            dist/tadabbur.aab
+            dist/tadabbur.apk
           prerelease: false
           make_latest: 'true'
           fail_on_unmatched_files: true

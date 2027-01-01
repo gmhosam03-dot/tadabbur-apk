@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -76,6 +77,11 @@ import com.example.data.model.Reciter
 import com.example.domain.ArabicNormalizer
 import com.example.notifications.AdhanPlaybackService
 import com.example.notifications.AdhanSequence
+import com.example.notifications.SalawatPlaybackService
+import com.example.ui.components.AdhanMuezzinPickerCard
+import com.example.ui.components.AlarmPermissionsGuideCard
+import com.example.ui.components.PreAdhanAlertSection
+import com.example.ui.components.SalawatVoicePickerSection
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.EmeraldDeep
 import com.example.ui.theme.GoldBright
@@ -92,6 +98,11 @@ fun SettingsScreen(
     onTogglePrayerNotifications: (Boolean) -> Unit,
     onSelectCalculationMethod: (CalculationMethod) -> Unit,
     onSelectSalawatInterval: (Int) -> Unit,
+    onToggleSalawatPauseDuringMedia: (Boolean) -> Unit = {},
+    onSelectPreAdhanMinutes: (Int) -> Unit = {},
+    onSelectAdhanMuezzin: (String) -> Unit = {},
+    onSelectAdhanDua: (String) -> Unit = {},
+    onSelectSalawatVoice: (String) -> Unit = {},
     onOpenAbout: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -386,23 +397,107 @@ fun SettingsScreen(
                                 colors = SwitchDefaults.colors(checkedTrackColor = EmeraldDeep, checkedThumbColor = GoldBright)
                             )
                         }
+                        PreAdhanAlertSection(
+                            minutesBefore = prefs.preAdhanMinutesBefore,
+                            onSelectMinutes = onSelectPreAdhanMinutes
+                        )
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = GoldPrimary)
                             Text("تذكير الصلاة على النبي ﷺ", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         }
                         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(0 to "إيقاف", 5 to "٥ د", 10 to "١٠ د", 15 to "١٥ د", 30 to "٣٠ د", 60 to "٦٠ د").forEach { (mins, label) ->
+                            listOf(0 to "إيقاف", 5 to "٥ د", 10 to "١٠ د", 20 to "٢٠ د", 30 to "٣٠ د", 60 to "٦٠ د").forEach { (mins, label) ->
                                 FilterChip(
                                     selected = prefs.salawatIntervalMinutes == mins,
                                     onClick = { onSelectSalawatInterval(mins) },
                                     label = { Text(label) },
                                     colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primary, selectedLabelColor = MaterialTheme.colorScheme.onPrimary),
-                                    modifier = Modifier.height(48.dp)
+                                    modifier = Modifier.height(48.dp).testTag("settings_salawat_interval_$mins")
                                 )
                             }
                         }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.VolumeOff, contentDescription = null, tint = GoldPrimary)
+                                Column {
+                                    Text("منع تداخل التذكير مع التلاوة أو الفيديو", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text("يبقى الإشعار الصامت ويعمل العداد بدون مقاطعة الصوت", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            Switch(
+                                checked = prefs.salawatPauseDuringMedia,
+                                onCheckedChange = onToggleSalawatPauseDuringMedia,
+                                colors = SwitchDefaults.colors(checkedTrackColor = EmeraldDeep, checkedThumbColor = GoldBright),
+                                modifier = Modifier.testTag("settings_salawat_pause_media_switch")
+                            )
+                        }
+                        val salawatCtx = LocalContext.current
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        ContextCompat.startForegroundService(
+                                            salawatCtx,
+                                            SalawatPlaybackService.startIntent(salawatCtx, "تجربة صوت الصلاة على النبي ﷺ")
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, GoldPrimary),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_test_salawat_button")
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(18.dp))
+                                Text("  تجربة صوت التذكير", color = GoldPrimary, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching { salawatCtx.startService(SalawatPlaybackService.stopIntent(salawatCtx)) }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_stop_salawat_button")
+                            ) {
+                                Icon(Icons.Rounded.Stop, contentDescription = "إيقاف صوت التذكير", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                Text("  إيقاف")
+                            }
+                        }
+                        SalawatVoicePickerSection(
+                            selectedVoiceId = prefs.selectedSalawatVoiceId,
+                            onSelectVoice = onSelectSalawatVoice
+                        )
                     }
                 }
+            }
+
+            item {
+                AdhanMuezzinPickerCard(
+                    selectedMuezzinId = prefs.selectedAdhanMuezzinId,
+                    selectedDuaId = prefs.selectedAdhanDuaId,
+                    onSelectMuezzin = onSelectAdhanMuezzin,
+                    onSelectDua = onSelectAdhanDua
+                )
+            }
+
+            item {
+                AlarmPermissionsGuideCard(
+                    title = "إعداد الأذونات للتنبيهات في الخلفية"
+                )
             }
 
             item {

@@ -75,15 +75,28 @@ import com.example.ui.theme.GoldPrimary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import com.example.data.local.AppPreferencesState
+import com.example.data.staticdata.ProphetVideosData
+import com.example.data.staticdata.VideoQualityOption
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.runtime.mutableIntStateOf
+
 @Composable
 fun ProphetsStoriesScreen(
     onBack: () -> Unit,
+    prefs: AppPreferencesState = AppPreferencesState(),
+    onSaveVideoPosition: (videoId: String, title: String, posMs: Long) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var stories by remember { mutableStateOf<List<ProphetStory>>(emptyList()) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedStoryId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedVideoId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Written, 1 = Videos
+    var selectedQuality by remember { mutableStateOf(VideoQualityOption.AUTO) }
     var readerFontSp by rememberSaveable { mutableFloatStateOf(20f) }
 
     LaunchedEffect(context) {
@@ -92,6 +105,21 @@ fun ProphetsStoriesScreen(
                 ProphetStoriesRepository.loadAll(context.applicationContext)
             }
         }
+    }
+
+    val selectedVideo = remember(selectedVideoId) {
+        selectedVideoId?.let { id -> ProphetVideosData.episodes.firstOrNull { it.id == id } }
+    }
+    if (selectedVideo != null) {
+        ProphetVideoPlayerScreen(
+            episode = selectedVideo,
+            initialQuality = selectedQuality,
+            initialPositionMs = prefs.videoPositionMs(selectedVideo.id),
+            onSavePosition = onSaveVideoPosition,
+            onBack = { selectedVideoId = null },
+            modifier = modifier
+        )
+        return
     }
 
     val selectedStory = remember(stories, selectedStoryId) {
@@ -159,10 +187,39 @@ fun ProphetsStoriesScreen(
             }
 
             Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    label = { Text("القصص المكتوبة (٢٥)") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier.height(48.dp).testTag("prophets_tab_text")
+                )
+                FilterChip(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    leadingIcon = { Icon(Icons.Rounded.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    label = { Text("فيديو القصص") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier.height(48.dp).testTag("prophets_tab_videos")
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("ابحث باسم النبي (مثل: إبراهيم، يوسف، موسى)…") },
+                placeholder = { Text(if (selectedTab == 0) "ابحث باسم النبي (مثل: إبراهيم، يوسف، موسى)…" else "ابحث في حلقات الفيديو…") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
@@ -186,7 +243,16 @@ fun ProphetsStoriesScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            if (filtered.isEmpty() && stories.isNotEmpty()) {
+            if (selectedTab == 1) {
+                ProphetVideosListContent(
+                    searchQuery = searchQuery,
+                    prefs = prefs,
+                    quality = selectedQuality,
+                    onSelectQuality = { selectedQuality = it },
+                    onOpenEpisode = { selectedVideoId = it.id },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (filtered.isEmpty() && stories.isNotEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()

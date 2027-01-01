@@ -156,8 +156,12 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
 
     private val _prayerRolloverTick = MutableStateFlow(0)
 
-    private val locationKeyFlow = preferences
+    private val prayerCalcKeyFlow = preferences
         .map { Triple(it.latitude, it.longitude, it.calculationMethod to it.timeZoneId) }
+        .distinctUntilChanged()
+
+    private val prayerAdjustKeyFlow = preferences
+        .map { it.prayerManualAdjustments() }
         .distinctUntilChanged()
 
     val hijriInfo: StateFlow<HijriDateInfo> = combine(
@@ -180,10 +184,11 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     val prayerSchedule: StateFlow<PrayerSchedule> = combine(
-        locationKeyFlow,
+        prayerCalcKeyFlow,
+        prayerAdjustKeyFlow,
         minuteBucket,
         _prayerRolloverTick
-    ) { loc, _, _ ->
+    ) { loc, manualAdj, _, _ ->
         val (lat, lng, methodAndTz) = loc
         val (method, tzId) = methodAndTz
         PrayerTimeCalculator.calculateSchedule(
@@ -191,7 +196,8 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
             longitude = lng,
             method = method,
             timeZone = TimeZone.getTimeZone(tzId),
-            nowMillis = System.currentTimeMillis()
+            nowMillis = System.currentTimeMillis(),
+            manualAdjustments = manualAdj
         )
     }.flowOn(Dispatchers.Default)
         .stateIn(
@@ -645,6 +651,116 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefsRepo.setSalawatVibrate(enabled) }
     }
 
+    fun setSalawatPauseDuringMedia(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setSalawatPauseDuringMedia(enabled) }
+    }
+
+    fun setSelectedSalawatVoiceId(id: String) {
+        viewModelScope.launch { prefsRepo.setSelectedSalawatVoiceId(id) }
+    }
+
+    fun setSelectedAdhanMuezzinId(id: String) {
+        viewModelScope.launch { prefsRepo.setSelectedAdhanMuezzinId(id) }
+    }
+
+    fun setSelectedAdhanDuaId(id: String) {
+        viewModelScope.launch { prefsRepo.setSelectedAdhanDuaId(id) }
+    }
+
+    fun setPreAdhanMinutesBefore(minutes: Int) {
+        val clamped = minutes.coerceIn(0, 60)
+        viewModelScope.launch {
+            prefsRepo.setPreAdhanMinutesBefore(clamped)
+            val p = preferences.value
+            withContext(Dispatchers.IO) {
+                NotificationScheduler.schedulePreAdhanAlarms(
+                    context = app,
+                    enabled = p.prayerNotificationsEnabled,
+                    minutesBefore = clamped,
+                    latitude = p.latitude,
+                    longitude = p.longitude,
+                    method = p.calculationMethod,
+                    timeZoneId = p.timeZoneId,
+                    manualAdjustments = p.prayerManualAdjustments()
+                )
+            }
+        }
+    }
+
+    private fun reschedulePrayerAndPreAdhan(
+        enabled: Boolean,
+        preAdhanMinutes: Int,
+        latitude: Double,
+        longitude: Double,
+        method: CalculationMethod,
+        timeZoneId: String,
+        manualAdjustments: Map<String, Int>
+    ) {
+        NotificationScheduler.scheduleNextPrayerAlarms(
+            context = app,
+            enabled = enabled,
+            latitude = latitude,
+            longitude = longitude,
+            method = method,
+            timeZoneId = timeZoneId,
+            manualAdjustments = manualAdjustments
+        )
+        NotificationScheduler.schedulePreAdhanAlarms(
+            context = app,
+            enabled = enabled,
+            minutesBefore = preAdhanMinutes,
+            latitude = latitude,
+            longitude = longitude,
+            method = method,
+            timeZoneId = timeZoneId,
+            manualAdjustments = manualAdjustments
+        )
+    }
+
+    fun setManualPrayerOffset(prayerId: String, minutes: Int) {
+        val clamped = minutes.coerceIn(-60, 60)
+        viewModelScope.launch {
+            prefsRepo.saveManualPrayerOffset(prayerId, clamped)
+            val p = preferences.value
+            val updatedMap = p.prayerManualAdjustments().toMutableMap().apply { put(prayerId.lowercase(), clamped) }
+            withContext(Dispatchers.IO) {
+                reschedulePrayerAndPreAdhan(
+                    enabled = p.prayerNotificationsEnabled,
+                    preAdhanMinutes = p.preAdhanMinutesBefore,
+                    latitude = p.latitude,
+                    longitude = p.longitude,
+                    method = p.calculationMethod,
+                    timeZoneId = p.timeZoneId,
+                    manualAdjustments = updatedMap
+                )
+            }
+        }
+    }
+
+    fun resetPrayerOffsets() {
+        viewModelScope.launch {
+            prefsRepo.resetPrayerOffsets()
+            val p = preferences.value
+            withContext(Dispatchers.IO) {
+                reschedulePrayerAndPreAdhan(
+                    enabled = p.prayerNotificationsEnabled,
+                    preAdhanMinutes = p.preAdhanMinutesBefore,
+                    latitude = p.latitude,
+                    longitude = p.longitude,
+                    method = p.calculationMethod,
+                    timeZoneId = p.timeZoneId,
+                    manualAdjustments = emptyMap()
+                )
+            }
+        }
+    }
+
+    fun saveVideoPosition(videoId: String, videoTitle: String, positionMs: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.saveVideoPosition(videoId, videoTitle, positionMs)
+        }
+    }
+
     // Settings & Location
     fun setDarkMode(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setDarkMode(enabled) }
@@ -665,13 +781,14 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
             prefsRepo.setPrayerNotifications(enabled)
             val p = preferences.value
             withContext(Dispatchers.IO) {
-                NotificationScheduler.scheduleNextPrayerAlarms(
-                    context = app,
+                reschedulePrayerAndPreAdhan(
                     enabled = enabled,
+                    preAdhanMinutes = p.preAdhanMinutesBefore,
                     latitude = p.latitude,
                     longitude = p.longitude,
                     method = p.calculationMethod,
-                    timeZoneId = p.timeZoneId
+                    timeZoneId = p.timeZoneId,
+                    manualAdjustments = p.prayerManualAdjustments()
                 )
             }
         }
@@ -682,13 +799,14 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
             prefsRepo.setCalculationMethod(method)
             val p = preferences.value
             withContext(Dispatchers.IO) {
-                NotificationScheduler.scheduleNextPrayerAlarms(
-                    context = app,
+                reschedulePrayerAndPreAdhan(
                     enabled = p.prayerNotificationsEnabled,
+                    preAdhanMinutes = p.preAdhanMinutesBefore,
                     latitude = p.latitude,
                     longitude = p.longitude,
                     method = method,
-                    timeZoneId = p.timeZoneId
+                    timeZoneId = p.timeZoneId,
+                    manualAdjustments = p.prayerManualAdjustments()
                 )
             }
         }
@@ -705,13 +823,15 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
                 method = city.defaultMethod
             )
             withContext(Dispatchers.IO) {
-                NotificationScheduler.scheduleNextPrayerAlarms(
-                    context = app,
-                    enabled = preferences.value.prayerNotificationsEnabled,
+                val p = preferences.value
+                reschedulePrayerAndPreAdhan(
+                    enabled = p.prayerNotificationsEnabled,
+                    preAdhanMinutes = p.preAdhanMinutesBefore,
                     latitude = city.latitude,
                     longitude = city.longitude,
                     method = city.defaultMethod,
-                    timeZoneId = city.timeZoneId
+                    timeZoneId = city.timeZoneId,
+                    manualAdjustments = p.prayerManualAdjustments()
                 )
             }
         }
@@ -734,13 +854,15 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
                     method = nearest.defaultMethod
                 )
                 withContext(Dispatchers.IO) {
-                    NotificationScheduler.scheduleNextPrayerAlarms(
-                        context = app,
-                        enabled = preferences.value.prayerNotificationsEnabled,
+                    val p = preferences.value
+                    reschedulePrayerAndPreAdhan(
+                        enabled = p.prayerNotificationsEnabled,
+                        preAdhanMinutes = p.preAdhanMinutesBefore,
                         latitude = nearest.latitude,
                         longitude = nearest.longitude,
                         method = nearest.defaultMethod,
-                        timeZoneId = nearest.timeZoneId
+                        timeZoneId = nearest.timeZoneId,
+                        manualAdjustments = p.prayerManualAdjustments()
                     )
                 }
                 onDetected("تم تحديد أقرب موقع تلقائيًا: ${nearest.nameAr}، ${nearest.countryAr}")
@@ -762,13 +884,15 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
                 val method = CalculationMethod.MWL
                 prefsRepo.setLocation(latitude, longitude, cityName, countryName, tzId, method)
                 withContext(Dispatchers.IO) {
-                    NotificationScheduler.scheduleNextPrayerAlarms(
-                        context = app,
-                        enabled = preferences.value.prayerNotificationsEnabled,
+                    val p = preferences.value
+                    reschedulePrayerAndPreAdhan(
+                        enabled = p.prayerNotificationsEnabled,
+                        preAdhanMinutes = p.preAdhanMinutesBefore,
                         latitude = latitude,
                         longitude = longitude,
                         method = method,
-                        timeZoneId = tzId
+                        timeZoneId = tzId,
+                        manualAdjustments = p.prayerManualAdjustments()
                     )
                 }
                 onDetected("تم تحديث موقعك: $cityName")
@@ -779,13 +903,14 @@ class TadabborViewModel(application: Application) : AndroidViewModel(application
     fun rescheduleAllAlarms() {
         val p = preferences.value
         NotificationScheduler.scheduleSalawat(app, p.salawatIntervalMinutes)
-        NotificationScheduler.scheduleNextPrayerAlarms(
-            context = app,
+        reschedulePrayerAndPreAdhan(
             enabled = p.prayerNotificationsEnabled,
+            preAdhanMinutes = p.preAdhanMinutesBefore,
             latitude = p.latitude,
             longitude = p.longitude,
             method = p.calculationMethod,
-            timeZoneId = p.timeZoneId
+            timeZoneId = p.timeZoneId,
+            manualAdjustments = p.prayerManualAdjustments()
         )
     }
 

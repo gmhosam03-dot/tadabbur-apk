@@ -71,6 +71,7 @@ import com.example.ui.screens.RecitersHubMode
 import com.example.ui.screens.RecitersHubScreen
 import com.example.ui.screens.SalawatScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.SurahReaderScreen
 import com.example.ui.screens.TasbeehScreen
 import com.example.ui.theme.ChampagneMuted
@@ -112,11 +113,15 @@ class MainActivity : ComponentActivity() {
             val prefs by viewModel.preferences.collectAsStateWithLifecycle()
 
             TadabborTheme(darkTheme = prefs.darkMode) {
+                var showSplash by remember { mutableStateOf(true) }
                 Box(modifier = Modifier.fillMaxSize()) {
                     TadabborRoot(
                         viewModel = viewModel,
                         openPlayingSignal = openPlayingSignal.intValue
                     )
+                    if (showSplash) {
+                        SplashScreen(onFinished = { showSplash = false })
+                    }
                 }
             }
         }
@@ -390,6 +395,8 @@ private fun TadabborRoot(
                                 onSelectInterval = viewModel::setSalawatInterval,
                                 onToggleSound = viewModel::setSalawatSound,
                                 onToggleVibrate = viewModel::setSalawatVibrate,
+                                onTogglePauseDuringMedia = viewModel::setSalawatPauseDuringMedia,
+                                onSelectVoice = viewModel::setSelectedSalawatVoiceId,
                                 onBack = { subScreen = SubScreen.NONE }
                             )
                         }
@@ -397,7 +404,11 @@ private fun TadabborRoot(
                         SubScreen.NAMES -> NamesOfAllahScreen(onBack = { subScreen = SubScreen.NONE })
                         SubScreen.DUAS -> DuasScreen(onBack = { subScreen = SubScreen.NONE })
                         SubScreen.EDUCATION -> EducationHubScreen(onBack = { subScreen = SubScreen.NONE })
-                        SubScreen.PROPHETS_STORIES -> ProphetsStoriesScreen(onBack = { subScreen = SubScreen.NONE })
+                        SubScreen.PROPHETS_STORIES -> ProphetsStoriesScreen(
+                            onBack = { subScreen = SubScreen.NONE },
+                            prefs = prefs,
+                            onSaveVideoPosition = viewModel::saveVideoPosition
+                        )
                         SubScreen.LEARNING -> {
                             val nawawiHadiths by viewModel.nawawiHadiths.collectAsStateWithLifecycle()
                             val riyadHadiths by viewModel.riyadHadiths.collectAsStateWithLifecycle()
@@ -432,6 +443,11 @@ private fun TadabborRoot(
                             onTogglePrayerNotifications = viewModel::setPrayerNotifications,
                             onSelectCalculationMethod = viewModel::setCalculationMethod,
                             onSelectSalawatInterval = viewModel::setSalawatInterval,
+                            onToggleSalawatPauseDuringMedia = viewModel::setSalawatPauseDuringMedia,
+                            onSelectPreAdhanMinutes = viewModel::setPreAdhanMinutesBefore,
+                            onSelectAdhanMuezzin = viewModel::setSelectedAdhanMuezzinId,
+                            onSelectAdhanDua = viewModel::setSelectedAdhanDuaId,
+                            onSelectSalawatVoice = viewModel::setSelectedSalawatVoiceId,
                             onOpenAbout = { subScreen = SubScreen.ABOUT },
                             onBack = { subScreen = SubScreen.NONE }
                         )
@@ -532,7 +548,12 @@ private fun TadabborRoot(
                                     onTogglePrayerNotifications = viewModel::setPrayerNotifications,
                                     onSelectCity = viewModel::selectCityPreset,
                                     onApplyGps = viewModel::applyGpsCoordinates,
-                                    onPrayerRollover = viewModel::refreshPrayerSchedule
+                                    onPrayerRollover = viewModel::refreshPrayerSchedule,
+                                    onAdjustPrayerOffset = viewModel::setManualPrayerOffset,
+                                    onResetPrayerOffsets = viewModel::resetPrayerOffsets,
+                                    onSelectPreAdhanMinutes = viewModel::setPreAdhanMinutesBefore,
+                                    onSelectAdhanMuezzin = viewModel::setSelectedAdhanMuezzinId,
+                                    onSelectAdhanDua = viewModel::setSelectedAdhanDuaId
                                 )
                             }
 

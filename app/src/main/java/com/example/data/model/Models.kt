@@ -198,6 +198,32 @@ enum class Reciter(
         return "https://everyayah.com/data/$everyAyahFolder/$s$a.mp3"
     }
 
+    /** Verified full-surah MP3 endpoint for resumable offline downloads (HTTP 200 + Range). */
+    fun fullSurahAudioUrl(surahId: Int): String? {
+        val base = when (this) {
+            ALAFASY -> "https://server8.mp3quran.net/afs/"
+            ALMUAIQLY -> "https://server12.mp3quran.net/maher/"
+            ABDULBASIT -> "https://server7.mp3quran.net/basit/"
+            HUSARY -> "https://server13.mp3quran.net/husr/"
+            MINSHAWI -> "https://server10.mp3quran.net/minsh/"
+            HUDHAIFY -> "https://server9.mp3quran.net/hthfi/"
+            SHATRI -> "https://server11.mp3quran.net/shatri/"
+            ABDULBASIT_MUJAWWAD -> "https://server7.mp3quran.net/basit/Almusshaf-Al-Mojawwad/"
+            HUSARY_MUJAWWAD -> "https://server13.mp3quran.net/husr/Almusshaf-Al-Mojawwad/"
+            MINSHAWI_MUJAWWAD -> "https://server10.mp3quran.net/minsh/Almusshaf-Al-Mojawwad/"
+            TABLAWI -> "https://server12.mp3quran.net/tblawi/"
+            AL_BANNA -> "https://server8.mp3quran.net/bna/"
+            YASSER_DOSARI -> "https://server11.mp3quran.net/yasser/"
+            NASSER_ALQATAMI -> "https://server6.mp3quran.net/qtm/"
+            MUHAMMAD_JIBREEL -> "https://server8.mp3quran.net/jbrl/"
+            HANI_RIFAI -> "https://server8.mp3quran.net/hani/"
+            MUHAMMAD_AYYOUB -> "https://server8.mp3quran.net/ayyub/"
+            AYMAN_SUWAID -> null
+        } ?: return null
+        val s = surahId.coerceIn(1, 114).toString().padStart(3, '0')
+        return "$base$s.mp3"
+    }
+
     companion object {
         fun fromId(id: String): Reciter = entries.firstOrNull { it.id == id } ?: ALAFASY
 

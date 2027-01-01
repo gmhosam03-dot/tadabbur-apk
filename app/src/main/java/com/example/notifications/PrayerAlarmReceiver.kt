@@ -21,6 +21,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             ?.takeIf { AdhanSequence.isObligatoryPrayer(it) } ?: return
 
         NotificationScheduler.ensureChannels(context)
+        NotificationScheduler.cancelPreAdhanNotification(context)
 
         // Start dedicated foreground Adhan service directly (zero duplicate notification sound)
         runCatching {
@@ -30,7 +31,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             )
         }
 
-        // Immediately reschedule upcoming prayers across today & tomorrow
+        // Immediately reschedule upcoming prayers & pre-Adhan reminders across today & tomorrow
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -42,7 +43,18 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                     latitude = prefs.latitude,
                     longitude = prefs.longitude,
                     method = prefs.calculationMethod,
-                    timeZoneId = prefs.timeZoneId
+                    timeZoneId = prefs.timeZoneId,
+                    manualAdjustments = prefs.prayerManualAdjustments()
+                )
+                NotificationScheduler.schedulePreAdhanAlarms(
+                    context = context,
+                    enabled = prefs.prayerNotificationsEnabled,
+                    minutesBefore = prefs.preAdhanMinutesBefore,
+                    latitude = prefs.latitude,
+                    longitude = prefs.longitude,
+                    method = prefs.calculationMethod,
+                    timeZoneId = prefs.timeZoneId,
+                    manualAdjustments = prefs.prayerManualAdjustments()
                 )
             } finally {
                 pendingResult.finish()

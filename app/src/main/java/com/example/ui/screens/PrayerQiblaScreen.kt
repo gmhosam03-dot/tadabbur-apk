@@ -123,6 +123,14 @@ import androidx.compose.material.icons.rounded.Stop
 import com.example.notifications.AdhanPlaybackService
 import com.example.notifications.AdhanSequence
 import com.example.notifications.NotificationScheduler
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Tune
+import com.example.ui.components.AdhanMuezzinPickerCard
+import com.example.ui.components.AlarmPermissionsGuideCard
+import com.example.ui.components.PreAdhanAlertSection
 import com.example.ui.theme.GoldBright
 import com.example.ui.theme.GoldPrimary
 import java.util.TimeZone
@@ -142,6 +150,11 @@ fun PrayerQiblaScreen(
     onSelectCity: (CityPreset) -> Unit,
     onApplyGps: (Double, Double, (String) -> Unit) -> Unit,
     onPrayerRollover: () -> Unit = {},
+    onAdjustPrayerOffset: (String, Int) -> Unit = { _, _ -> },
+    onResetPrayerOffsets: () -> Unit = {},
+    onSelectPreAdhanMinutes: (Int) -> Unit = {},
+    onSelectAdhanMuezzin: (String) -> Unit = {},
+    onSelectAdhanDua: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -694,8 +707,152 @@ fun PrayerQiblaScreen(
                                         )
                                     }
                                 }
+
+                                PreAdhanAlertSection(
+                                    minutesBefore = prefs.preAdhanMinutesBefore,
+                                    nextPrayerId = schedule.nextPrayer.id,
+                                    onSelectMinutes = onSelectPreAdhanMinutes
+                                )
                             }
                         }
+                    }
+
+                    item {
+                        AdhanMuezzinPickerCard(
+                            selectedMuezzinId = prefs.selectedAdhanMuezzinId,
+                            selectedDuaId = prefs.selectedAdhanDuaId,
+                            onSelectMuezzin = onSelectAdhanMuezzin,
+                            onSelectDua = onSelectAdhanDua
+                        )
+                    }
+
+                    item {
+                        var showOffsets by remember { mutableStateOf(false) }
+                        val offsets = prefs.prayerManualAdjustments()
+                        val hasAnyOffset = offsets.values.any { it != 0 }
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(
+                                1.dp,
+                                if (hasAnyOffset) GoldPrimary.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { showOffsets = !showOffsets }
+                                        .padding(vertical = 4.dp)
+                                        .testTag("prayer_manual_offsets_toggle"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Rounded.Tune, contentDescription = null, tint = GoldPrimary)
+                                        Column {
+                                            Text(
+                                                text = "تعديل يدوي بالدقائق",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = if (hasAnyOffset) "تعديلات مخصصة مفعّلة لمطابقة مسجدك" else "اضبط كل صلاة (-٦٠ إلى +٦٠ دقيقة)",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Icon(
+                                        imageVector = if (showOffsets) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                        contentDescription = if (showOffsets) "إخفاء" else "عرض",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                if (showOffsets) {
+                                    listOf(
+                                        "fajr" to "الفجر",
+                                        "dhuhr" to "الظهر",
+                                        "asr" to "العصر",
+                                        "maghrib" to "المغرب",
+                                        "isha" to "العشاء"
+                                    ).forEach { (id, label) ->
+                                        val value = offsets[id] ?: 0
+                                        val valueText = when {
+                                            value > 0 -> "+${ArabicNormalizer.toArabicDigits(value)} د"
+                                            value < 0 -> "-${ArabicNormalizer.toArabicDigits(-value)} د"
+                                            else -> "٠ د"
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                IconButton(
+                                                    onClick = { onAdjustPrayerOffset(id, (value - 1).coerceIn(-60, 60)) },
+                                                    modifier = Modifier.testTag("prayer_offset_minus_$id")
+                                                ) {
+                                                    Icon(Icons.Rounded.Remove, contentDescription = "إنقاص دقيقة لـ $label", tint = GoldPrimary)
+                                                }
+                                                Text(
+                                                    text = valueText,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (value != 0) GoldPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    textAlign = TextAlign.Center,
+                                                    modifier = Modifier.widthIn(min = 52.dp)
+                                                )
+                                                IconButton(
+                                                    onClick = { onAdjustPrayerOffset(id, (value + 1).coerceIn(-60, 60)) },
+                                                    modifier = Modifier.testTag("prayer_offset_plus_$id")
+                                                ) {
+                                                    Icon(Icons.Rounded.Add, contentDescription = "زيادة دقيقة لـ $label", tint = GoldPrimary)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (hasAnyOffset) {
+                                        OutlinedButton(
+                                            onClick = onResetPrayerOffsets,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("prayer_offset_reset")
+                                        ) {
+                                            Text("إعادة جميع التعديلات للصفر")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        AlarmPermissionsGuideCard(
+                            title = "ضمان الأذان في الخلفية"
+                        )
                     }
 
                     item { Spacer(modifier = Modifier.height(16.dp)) }

@@ -90,7 +90,7 @@ fun SplashScreen(onFinished: () -> Unit) {
                 animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
             )
         }
-        delay(850L)
+        delay(750L)
         finishOnce()
     }
 
@@ -150,14 +150,22 @@ fun SplashScreen(onFinished: () -> Unit) {
                 )
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
             Text(
                 text = "تدبر",
                 fontFamily = AmiriFontFamily,
-                fontSize = 64.sp,
+                fontSize = 62.sp,
                 fontWeight = FontWeight.Bold,
                 color = GoldBright
+            )
+
+            Text(
+                text = "خالٍ تمامًا من الإعلانات",
+                fontFamily = CairoFontFamily,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = GoldPrimary
             )
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -188,15 +196,27 @@ fun SplashScreen(onFinished: () -> Unit) {
             }
         }
 
-        Text(
-            text = "اضغط للتخطي",
-            fontFamily = CairoFontFamily,
-            fontSize = 12.sp,
-            color = ChampagneMuted.copy(alpha = 0.65f),
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 28.dp)
+                .padding(bottom = 26.dp)
                 .alpha(ayahAlpha.value)
-        )
+        ) {
+            Text(
+                text = "إعداد وتطوير: حسام عباس",
+                fontFamily = CairoFontFamily,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = CreamGoldText
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "اضغط للتخطي",
+                fontFamily = CairoFontFamily,
+                fontSize = 12.sp,
+                color = ChampagneMuted.copy(alpha = 0.65f)
+            )
+        }
     }
 }

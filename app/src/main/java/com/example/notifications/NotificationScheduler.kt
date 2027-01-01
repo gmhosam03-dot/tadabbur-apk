@@ -19,11 +19,14 @@ import java.util.TimeZone
 
 object NotificationScheduler {
     const val CHANNEL_PRAYER = "tadabbor_prayer_channel"
+    const val CHANNEL_PRE_ADHAN = "tadabbor_pre_adhan_channel"
     const val CHANNEL_ADHAN_SERVICE = "tadabbor_adhan_service_channel"
     const val CHANNEL_SALAWAT = "tadabbor_salawat_channel"
 
+    const val PRE_ADHAN_NOTIFICATION_ID = 8201
     private const val REQ_SALAWAT = 9001
     private const val REQ_PRAYER_BASE = 8000
+    private const val REQ_PRE_ADHAN_BASE = 8100
     private const val REQ_ALARM_CLOCK_SHOW = 8050
 
     fun ensureChannels(context: Context) {
@@ -46,6 +49,17 @@ object NotificationScheduler {
             setSound(prayerSound, audioAttrs)
         }
 
+        val preAdhanChannel = NotificationChannel(
+            CHANNEL_PRE_ADHAN,
+            "تنبيه قبل الأذان",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "تنبيه تمهيدي قبل كل صلاة: حان الآن موعد الاستعداد للصلاة"
+            enableVibration(true)
+            setSound(prayerSound, audioAttrs)
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+        }
+
         // Silent high-importance channel for the foreground AdhanPlaybackService so the
         // notification chime NEVER overlaps the spoken announcement or Adhan audio.
         val adhanServiceChannel = NotificationChannel(
@@ -53,7 +67,7 @@ object NotificationScheduler {
             "الأذان الكامل",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "تشغيل إعلان الصلاة والأذان الكامل ودعاء ما بعد الأذان"
+            description = "تشغيل الأذان الكامل ودعاء ما بعد الأذان بصوت بشري حقيقي"
             enableVibration(true)
             setSound(null, null)
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
@@ -70,8 +84,44 @@ object NotificationScheduler {
         }
 
         manager.createNotificationChannel(prayerChannel)
+        manager.createNotificationChannel(preAdhanChannel)
         manager.createNotificationChannel(adhanServiceChannel)
         manager.createNotificationChannel(salawatChannel)
+    }
+
+    fun showPreAdhanNotification(context: Context, prayerId: String, minutesBefore: Int) {
+        ensureChannels(context)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val openPi = PendingIntent.getActivity(
+            context,
+            PRE_ADHAN_NOTIFICATION_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val title = AdhanSequence.preAdhanTitleAr(prayerId)
+        val body = AdhanSequence.preAdhanBodyAr(prayerId, minutesBefore)
+        val notification = androidx.core.app.NotificationCompat.Builder(context, CHANNEL_PRE_ADHAN)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().setBigContentTitle(title).bigText(body))
+            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+            .setCategory(androidx.core.app.NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(androidx.core.app.NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setContentIntent(openPi)
+            .build()
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(PRE_ADHAN_NOTIFICATION_ID, notification)
+    }
+
+    fun cancelPreAdhanNotification(context: Context) {
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(PRE_ADHAN_NOTIFICATION_ID)
+        }
     }
 
     fun canScheduleExactAlarms(context: Context): Boolean {
@@ -93,7 +143,8 @@ object NotificationScheduler {
         longitude: Double,
         method: CalculationMethod,
         timeZone: TimeZone,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        manualAdjustments: Map<String, Int> = emptyMap()
     ): List<PrayerEntry> {
         val today = Calendar.getInstance(timeZone).apply { timeInMillis = nowMillis }
         val tomorrow = Calendar.getInstance(timeZone).apply {
@@ -108,7 +159,8 @@ object NotificationScheduler {
             latitude = latitude,
             longitude = longitude,
             method = method,
-            timeZone = timeZone
+            timeZone = timeZone,
+            manualAdjustments = manualAdjustments
         )
         val tomorrowEntries = PrayerTimeCalculator.calculateForDate(
             year = tomorrow.get(Calendar.YEAR),
@@ -117,7 +169,8 @@ object NotificationScheduler {
             latitude = latitude,
             longitude = longitude,
             method = method,
-            timeZone = timeZone
+            timeZone = timeZone,
+            manualAdjustments = manualAdjustments
         )
 
         return (todayEntries + tomorrowEntries)
@@ -150,7 +203,8 @@ object NotificationScheduler {
         latitude: Double,
         longitude: Double,
         method: CalculationMethod,
-        timeZoneId: String
+        timeZoneId: String,
+        manualAdjustments: Map<String, Int> = emptyMap()
     ) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         for (i in 0 until 6) {
@@ -171,7 +225,8 @@ object NotificationScheduler {
             latitude = latitude,
             longitude = longitude,
             method = method,
-            timeZone = tz
+            timeZone = tz,
+            manualAdjustments = manualAdjustments
         )
 
         upcoming.forEachIndexed { index, prayer ->
@@ -195,6 +250,111 @@ object NotificationScheduler {
                 context = context
             )
         }
+    }
+
+    /**
+     * Schedules exact pre-Adhan reminder alarms ("حان الآن موعد الاستعداد لصلاة ...")
+     * [minutesBefore] minutes before each of the 5 upcoming obligatory prayers.
+     */
+    fun schedulePreAdhanAlarms(
+        context: Context,
+        enabled: Boolean,
+        minutesBefore: Int,
+        latitude: Double,
+        longitude: Double,
+        method: CalculationMethod,
+        timeZoneId: String,
+        manualAdjustments: Map<String, Int> = emptyMap(),
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        for (i in 0 until 6) {
+            val cancelIntent = Intent(context, PreAdhanAlarmReceiver::class.java)
+            val pi = PendingIntent.getBroadcast(
+                context,
+                REQ_PRE_ADHAN_BASE + i,
+                cancelIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            alarmManager.cancel(pi)
+        }
+
+        if (!enabled || minutesBefore <= 0) return
+
+        val safeLead = minutesBefore.coerceIn(1, 60)
+        val tz = TimeZone.getTimeZone(timeZoneId)
+        val upcoming = upcomingPreAdhanTriggers(
+            latitude = latitude,
+            longitude = longitude,
+            method = method,
+            timeZone = tz,
+            minutesBefore = safeLead,
+            nowMillis = nowMillis,
+            manualAdjustments = manualAdjustments
+        )
+
+        upcoming.forEachIndexed { index, (prayer, triggerAt) ->
+            val intent = Intent(context, PreAdhanAlarmReceiver::class.java).apply {
+                putExtra(PreAdhanAlarmReceiver.EXTRA_PRAYER_ID, prayer.id)
+                putExtra(PreAdhanAlarmReceiver.EXTRA_MINUTES_BEFORE, safeLead)
+            }
+            val pi = PendingIntent.getBroadcast(
+                context,
+                REQ_PRE_ADHAN_BASE + index,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            scheduleExactOrFallback(
+                alarmManager = alarmManager,
+                triggerAtMillis = triggerAt,
+                pi = pi,
+                useAlarmClock = false,
+                context = context
+            )
+        }
+    }
+
+    fun upcomingPreAdhanTriggers(
+        latitude: Double,
+        longitude: Double,
+        method: CalculationMethod,
+        timeZone: TimeZone,
+        minutesBefore: Int,
+        nowMillis: Long = System.currentTimeMillis(),
+        manualAdjustments: Map<String, Int> = emptyMap()
+    ): List<Pair<PrayerEntry, Long>> {
+        if (minutesBefore <= 0) return emptyList()
+        val leadMs = minutesBefore.coerceIn(1, 60) * 60_000L
+        val today = Calendar.getInstance(timeZone).apply { timeInMillis = nowMillis }
+        val tomorrow = Calendar.getInstance(timeZone).apply {
+            timeInMillis = nowMillis
+            add(Calendar.DAY_OF_YEAR, 1)
+        }
+        val todayEntries = PrayerTimeCalculator.calculateForDate(
+            year = today.get(Calendar.YEAR),
+            month1Based = today.get(Calendar.MONTH) + 1,
+            day = today.get(Calendar.DAY_OF_MONTH),
+            latitude = latitude,
+            longitude = longitude,
+            method = method,
+            timeZone = timeZone,
+            manualAdjustments = manualAdjustments
+        )
+        val tomorrowEntries = PrayerTimeCalculator.calculateForDate(
+            year = tomorrow.get(Calendar.YEAR),
+            month1Based = tomorrow.get(Calendar.MONTH) + 1,
+            day = tomorrow.get(Calendar.DAY_OF_MONTH),
+            latitude = latitude,
+            longitude = longitude,
+            method = method,
+            timeZone = timeZone,
+            manualAdjustments = manualAdjustments
+        )
+        return (todayEntries + tomorrowEntries)
+            .filter { AdhanSequence.isObligatoryPrayer(it.id) }
+            .map { it to (it.timeMillis - leadMs) }
+            .filter { (_, triggerAt) -> triggerAt > nowMillis + 1_000L }
+            .take(5)
     }
 
     private fun scheduleExactOrFallback(

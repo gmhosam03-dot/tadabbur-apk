@@ -302,16 +302,27 @@ class QuranAudioPlayer(
         )
 
         val currentUrl = kidsReciter.fullSurahAudioUrl(startEntry.first)
-        val upcomingUrls = supportedList.drop(startIndex + 1).take(2).mapNotNull { kidsReciter.fullSurahAudioUrl(it.first) }
+        val currentIsOffline = OfflineMediaManager.isDownloaded(appContext, "kids_${kidsReciter.id}_${startEntry.first}", "mp3")
+        val upcomingUrls = supportedList.drop(startIndex + 1).take(2).mapNotNull { (sId, _) ->
+            if (OfflineMediaManager.isDownloaded(appContext, "kids_${kidsReciter.id}_$sId", "mp3")) null
+            else kidsReciter.fullSurahAudioUrl(sId)
+        }
         if (upcomingUrls.isNotEmpty()) {
-            QuranAudioPrefetcher.prefetchWindow(appContext, upcomingUrls, excludeUrl = currentUrl)
+            QuranAudioPrefetcher.prefetchWindow(
+                appContext,
+                upcomingUrls,
+                excludeUrl = if (currentIsOffline) null else currentUrl
+            )
         }
 
         scope.launch {
             val mediaItems = withContext(Dispatchers.Default) {
                 supportedList.mapNotNull { (sId, sName) ->
-                    val url = kidsReciter.fullSurahAudioUrl(sId) ?: return@mapNotNull null
-                    buildFullSurahMediaItem(url, sId, sName, kidsReciter)
+                    val offlineFile = OfflineMediaManager.localFileIfReady(appContext, "kids_${kidsReciter.id}_$sId", "mp3")
+                    val resolvedUri = offlineFile?.toURI()?.toString()
+                        ?: kidsReciter.fullSurahAudioUrl(sId)
+                        ?: return@mapNotNull null
+                    buildFullSurahMediaItem(resolvedUri, sId, sName, kidsReciter)
                 }
             }
             if (reqId != playbackRequestSeq.get()) return@launch

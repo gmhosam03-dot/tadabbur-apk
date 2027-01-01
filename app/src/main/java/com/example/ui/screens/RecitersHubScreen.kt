@@ -29,6 +29,9 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RecordVoiceOver
@@ -77,6 +80,9 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.R
 import com.example.audio.AudioPlaybackState
+import com.example.audio.DownloadStatus
+import com.example.audio.OfflineMediaManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.AppPreferencesState
 import com.example.data.model.KidsReciter
 import com.example.data.model.KidsRecitersData
@@ -813,6 +819,78 @@ fun RecitersHubScreen(
                                         contentDescription = "فتح في المصحف مع التظليل",
                                         tint = MaterialTheme.colorScheme.primary
                                     )
+                                }
+                            }
+                            val dlUrl = if (isKids) {
+                                activeEntry.childRef?.fullSurahAudioUrl(surah.id)
+                            } else {
+                                activeEntry.sheikhRef?.fullSurahAudioUrl(surah.id)
+                            }
+                            if (dlUrl != null) {
+                                val dlKey = if (isKids) {
+                                    "kids_${activeEntry.id}_${surah.id}"
+                                } else {
+                                    "sheikh_${activeEntry.id}_${surah.id}"
+                                }
+                                val dlCtx = LocalContext.current
+                                val allTasks by OfflineMediaManager.tasks.collectAsStateWithLifecycle()
+                                val task = allTasks[dlKey] ?: remember(dlKey, allTasks.isEmpty()) {
+                                    OfflineMediaManager.taskState(dlCtx, dlKey, "mp3")
+                                }
+                                when (task.status) {
+                                    DownloadStatus.DOWNLOADING -> {
+                                        IconButton(
+                                            onClick = { OfflineMediaManager.cancel(dlCtx, dlKey, "mp3") },
+                                            modifier = Modifier.testTag("${tagPrefix}_dl_cancel_${surah.id}")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                if (task.totalBytes > 0L) {
+                                                    CircularProgressIndicator(
+                                                        progress = { task.progress },
+                                                        modifier = Modifier.size(28.dp),
+                                                        strokeWidth = 2.5.dp,
+                                                        color = GoldPrimary
+                                                    )
+                                                } else {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(28.dp),
+                                                        strokeWidth = 2.5.dp,
+                                                        color = GoldPrimary
+                                                    )
+                                                }
+                                                Text(
+                                                    text = if (task.totalBytes > 0L) "${task.progressPercent}%" else "…",
+                                                    fontSize = 8.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = GoldPrimary
+                                                )
+                                            }
+                                        }
+                                    }
+                                    DownloadStatus.COMPLETED -> {
+                                        IconButton(
+                                            onClick = { OfflineMediaManager.delete(dlCtx, dlKey, "mp3") },
+                                            modifier = Modifier.testTag("${tagPrefix}_dl_done_${surah.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DownloadDone,
+                                                contentDescription = "محمّلة بدون إنترنت (اضغط للحذف)",
+                                                tint = Color(0xFF1F9D68)
+                                            )
+                                        }
+                                    }
+                                    else -> {
+                                        IconButton(
+                                            onClick = { OfflineMediaManager.startOrResume(dlCtx, dlKey, dlUrl, "mp3") },
+                                            modifier = Modifier.testTag("${tagPrefix}_dl_start_${surah.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Download,
+                                                contentDescription = if (task.downloadedBytes > 0L) "استكمال التحميل بدون إنترنت" else "تحميل للاستخدام بدون إنترنت",
+                                                tint = if (task.status == DownloadStatus.FAILED) MaterialTheme.colorScheme.error else GoldPrimary
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             Box(

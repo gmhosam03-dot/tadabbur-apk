@@ -47,6 +47,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".notifications.PreAdhanAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".notifications.SalawatAlarmReceiver"
             android:exported="false" />
 

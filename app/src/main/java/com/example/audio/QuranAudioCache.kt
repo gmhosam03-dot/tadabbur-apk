@@ -5,6 +5,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSink
 import androidx.media3.datasource.cache.CacheDataSource
@@ -47,13 +48,16 @@ object QuranAudioCache {
             .setReadTimeoutMs(20_000)
             .setAllowCrossProtocolRedirects(true)
 
+        val appContext = context.applicationContext
+        val upstreamFactory = DefaultDataSource.Factory(appContext, httpFactory)
+
         val sinkFactory = CacheDataSink.Factory()
             .setCache(cache)
             .setFragmentSize(CacheDataSink.DEFAULT_FRAGMENT_SIZE)
 
         return CacheDataSource.Factory()
             .setCache(cache)
-            .setUpstreamDataSourceFactory(httpFactory)
+            .setUpstreamDataSourceFactory(upstreamFactory)
             .setCacheWriteDataSinkFactory(sinkFactory)
             .setCacheKeyFactory(CacheKeyFactory.DEFAULT)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)

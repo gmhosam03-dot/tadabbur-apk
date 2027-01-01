@@ -36,7 +36,11 @@ class SalawatAlarmReceiver : BroadcastReceiver() {
                 }
 
                 // Play real human Salawat voice loudly via Foreground Service (works when locked/closed!)
-                if (prefs.salawatSoundEnabled && !AdhanSequence.state.value.isActive) {
+                // Automatically skip voice audio if Quran/video playback is active and user opted in.
+                val mediaIsPlaying = com.example.audio.PlaybackSharedState.current().isPlaying ||
+                    com.example.audio.VideoPlaybackTracker.isPlaying
+                val shouldMuteForMedia = prefs.salawatPauseDuringMedia && mediaIsPlaying
+                if (prefs.salawatSoundEnabled && !AdhanSequence.state.value.isActive && !shouldMuteForMedia) {
                     runCatching {
                         ContextCompat.startForegroundService(
                             context,

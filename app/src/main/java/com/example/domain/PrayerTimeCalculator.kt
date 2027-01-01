@@ -34,7 +34,8 @@ object PrayerTimeCalculator {
         longitude: Double,
         method: CalculationMethod,
         timeZone: TimeZone = TimeZone.getDefault(),
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        manualAdjustments: Map<String, Int> = emptyMap()
     ): PrayerSchedule {
         val today = Calendar.getInstance(timeZone).apply { timeInMillis = nowMillis }
         val todayEntries = calculateForDate(
@@ -44,7 +45,8 @@ object PrayerTimeCalculator {
             latitude = latitude,
             longitude = longitude,
             method = method,
-            timeZone = timeZone
+            timeZone = timeZone,
+            manualAdjustments = manualAdjustments
         )
 
         val upcomingToday = todayEntries.firstOrNull { it.timeMillis > nowMillis && it.id != "sunrise" }
@@ -66,7 +68,8 @@ object PrayerTimeCalculator {
                 latitude = latitude,
                 longitude = longitude,
                 method = method,
-                timeZone = timeZone
+                timeZone = timeZone,
+                manualAdjustments = manualAdjustments
             ).first().copy(isNext = true)
             nextPrayer = tomorrowFajr
             markedPrayers = todayEntries.map { it.copy(isNext = false) }
@@ -88,7 +91,8 @@ object PrayerTimeCalculator {
         latitude: Double,
         longitude: Double,
         method: CalculationMethod,
-        timeZone: TimeZone = TimeZone.getDefault()
+        timeZone: TimeZone = TimeZone.getDefault(),
+        manualAdjustments: Map<String, Int> = emptyMap()
     ): List<PrayerEntry> {
         val noonCal = Calendar.getInstance(timeZone).apply {
             set(Calendar.YEAR, year)
@@ -160,13 +164,15 @@ object PrayerTimeCalculator {
             }.timeInMillis
         }
 
+        fun manualOffset(id: String): Int = (manualAdjustments[id] ?: 0).coerceIn(-60, 60)
+
         return listOf(
-            PrayerEntry("fajr", "الفجر", hoursToMillis(fajrLocal, method.fajrOffsetMinutes)),
+            PrayerEntry("fajr", "الفجر", hoursToMillis(fajrLocal, method.fajrOffsetMinutes + manualOffset("fajr"))),
             PrayerEntry("sunrise", "الشروق", hoursToMillis(sunriseLocal, method.sunriseOffsetMinutes)),
-            PrayerEntry("dhuhr", "الظهر", hoursToMillis(dhuhrLocal, method.dhuhrOffsetMinutes)),
-            PrayerEntry("asr", "العصر", hoursToMillis(asrLocal, method.asrOffsetMinutes)),
-            PrayerEntry("maghrib", "المغرب", hoursToMillis(maghribLocal, method.maghribOffsetMinutes)),
-            PrayerEntry("isha", "العشاء", hoursToMillis(ishaLocal, method.ishaOffsetMinutes))
+            PrayerEntry("dhuhr", "الظهر", hoursToMillis(dhuhrLocal, method.dhuhrOffsetMinutes + manualOffset("dhuhr"))),
+            PrayerEntry("asr", "العصر", hoursToMillis(asrLocal, method.asrOffsetMinutes + manualOffset("asr"))),
+            PrayerEntry("maghrib", "المغرب", hoursToMillis(maghribLocal, method.maghribOffsetMinutes + manualOffset("maghrib"))),
+            PrayerEntry("isha", "العشاء", hoursToMillis(ishaLocal, method.ishaOffsetMinutes + manualOffset("isha")))
         )
     }
 

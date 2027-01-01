@@ -19,12 +19,16 @@ import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.TadabborApp
+import com.example.audio.AudioVoicesCatalog
 import com.example.audio.AudioVolumeHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.io.File
+import java.io.FileInputStream
 
 /**
  * Foreground Service playing the real human Salawat recording (`res/raw/salawat_voice.mp3`,
@@ -64,18 +68,32 @@ class SalawatPlaybackService : Service() {
 
         val countLabel = intent?.getStringExtra(EXTRA_CONTENT_TEXT)
             ?: "اللَّهُمَّ صَلِّ وَسَلِّمْ عَلَى نَبِيِّنَا مُحَمَّدٍ"
+        val explicitVoiceId = intent?.getStringExtra(EXTRA_VOICE_ID)
 
         startForeground(NOTIFICATION_ID, buildNotification(countLabel))
 
         serviceScope.launch {
             val app = application as? TadabborApp
-            val volume = if (app != null) AudioVolumeHelper.loadSavedVolume(app) else AudioVolumeHelper.currentVolume()
-            mainHandler.post { playSalawat(volume) }
+            val prefs = if (app != null) {
+                runCatching { app.container.preferencesRepository.preferencesFlow.first() }.getOrNull()
+            } else {
+                null
+            }
+            val volume = if (app != null) {
+                AudioVolumeHelper.loadSavedVolume(app)
+            } else {
+                AudioVolumeHelper.currentVolume()
+            }
+            val voiceId = explicitVoiceId
+                ?: prefs?.selectedSalawatVoiceId
+                ?: AudioVoicesCatalog.DEFAULT_SALAWAT_VOICE_ID
+            val localFile = AudioVoicesCatalog.resolveSalawatLocalFile(this@SalawatPlaybackService, voiceId)
+            mainHandler.post { playSalawat(volume, localFile) }
         }
         return START_NOT_STICKY
     }
 
-    private fun playSalawat(volume: Float) {
+    private fun playSalawat(volume: Float, localFile: File?) {
         releasePlayer()
         if (volume <= 0.01f) {
             cleanupAndStop()
@@ -89,20 +107,34 @@ class SalawatPlaybackService : Service() {
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 
-        try {
-            val afd = resources.openRawResourceFd(R.raw.salawat_voice) ?: run {
-                cleanupAndStop()
-                return
-            }
+        val prepared = tryCreatePlayerFromFile(localFile, attrs, volume)
+            ?: tryCreatePlayerFromRaw(R.raw.salawat_voice, attrs, volume)
+
+        if (prepared == null) {
+            cleanupAndStop()
+            return
+        }
+        player = prepared
+        runCatching {
+            prepared.start()
+            enhancer = AudioVolumeHelper.applyToMediaPlayer(prepared, volume)
+        }.onFailure { cleanupAndStop() }
+    }
+
+    private fun tryCreatePlayerFromFile(
+        localFile: File?,
+        attrs: AudioAttributes,
+        volume: Float
+    ): MediaPlayer? {
+        if (localFile == null || !localFile.exists() || localFile.length() <= 1024L) return null
+        return try {
             val mp = MediaPlayer()
             mp.setAudioAttributes(attrs)
             mp.setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
-            afd.use {
-                mp.setDataSource(it.fileDescriptor, it.startOffset, it.length)
+            FileInputStream(localFile).use { fis ->
+                mp.setDataSource(fis.fd)
             }
-            mp.setOnCompletionListener {
-                mainHandler.post { cleanupAndStop() }
-            }
+            mp.setOnCompletionListener { mainHandler.post { cleanupAndStop() } }
             mp.setOnErrorListener { _, _, _ ->
                 mainHandler.post { cleanupAndStop() }
                 true
@@ -111,11 +143,37 @@ class SalawatPlaybackService : Service() {
             val gain = AudioVolumeHelper.computePlayerGain(volume)
             mp.setVolume(gain, gain)
             mp.prepare()
-            player = mp
-            mp.start()
-            enhancer = AudioVolumeHelper.applyToMediaPlayer(mp, volume)
+            mp
         } catch (_: Exception) {
-            cleanupAndStop()
+            null
+        }
+    }
+
+    private fun tryCreatePlayerFromRaw(
+        resId: Int,
+        attrs: AudioAttributes,
+        volume: Float
+    ): MediaPlayer? {
+        return try {
+            val afd = resources.openRawResourceFd(resId) ?: return null
+            val mp = MediaPlayer()
+            mp.setAudioAttributes(attrs)
+            mp.setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
+            afd.use {
+                mp.setDataSource(it.fileDescriptor, it.startOffset, it.length)
+            }
+            mp.setOnCompletionListener { mainHandler.post { cleanupAndStop() } }
+            mp.setOnErrorListener { _, _, _ ->
+                mainHandler.post { cleanupAndStop() }
+                true
+            }
+            mp.isLooping = false
+            val gain = AudioVolumeHelper.computePlayerGain(volume)
+            mp.setVolume(gain, gain)
+            mp.prepare()
+            mp
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -212,14 +270,21 @@ class SalawatPlaybackService : Service() {
         const val ACTION_PLAY = "com.example.action.PLAY_SALAWAT"
         const val ACTION_STOP = "com.example.action.STOP_SALAWAT"
         const val EXTRA_CONTENT_TEXT = "extra_salawat_text"
+        const val EXTRA_VOICE_ID = "extra_salawat_voice_id"
         private const val NOTIFICATION_ID = 9003
         private const val REQ_OPEN = 9004
         private const val WAKELOCK_TIMEOUT_MS = 90_000L
 
-        fun startIntent(context: Context, text: String? = null): Intent =
+        fun startIntent(context: Context, text: String? = null, voiceId: String? = null): Intent =
             Intent(context, SalawatPlaybackService::class.java).apply {
                 action = ACTION_PLAY
                 if (!text.isNullOrBlank()) putExtra(EXTRA_CONTENT_TEXT, text)
+                if (!voiceId.isNullOrBlank()) putExtra(EXTRA_VOICE_ID, voiceId)
+            }
+
+        fun stopIntent(context: Context): Intent =
+            Intent(context, SalawatPlaybackService::class.java).apply {
+                action = ACTION_STOP
             }
     }
 }

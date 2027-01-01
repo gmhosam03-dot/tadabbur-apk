@@ -67,6 +67,12 @@ import com.example.ui.theme.EmeraldMid
 import com.example.ui.theme.GoldBright
 import com.example.ui.theme.GoldPrimary
 
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.VolumeOff
+import com.example.ui.components.AlarmPermissionsGuideCard
+import com.example.ui.components.RealHumanAudioBadge
+import com.example.ui.components.SalawatVoicePickerSection
+
 @Composable
 fun SalawatScreen(
     prefs: AppPreferencesState,
@@ -76,6 +82,8 @@ fun SalawatScreen(
     onSelectInterval: (Int) -> Unit,
     onToggleSound: (Boolean) -> Unit,
     onToggleVibrate: (Boolean) -> Unit,
+    onTogglePauseDuringMedia: (Boolean) -> Unit = {},
+    onSelectVoice: (String) -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -235,7 +243,7 @@ fun SalawatScreen(
                                 0 to "إيقاف",
                                 5 to "٥ د",
                                 10 to "١٠ د",
-                                15 to "١٥ د",
+                                20 to "٢٠ د",
                                 30 to "٣٠ د",
                                 60 to "٦٠ د"
                             ).forEach { (minutes, label) ->
@@ -280,7 +288,7 @@ fun SalawatScreen(
                                 Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, tint = GoldPrimary)
                                 Column {
                                     Text("صوت الصلاة على النبي ﷺ", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Text("صوت حقيقي مسجل (الشيخ رعد الكردي) يعمل حتى والشاشة مقفولة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("صوت بشري حقيقي مسجل يعمل محليًا حتى والشاشة مقفلة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                             Switch(
@@ -316,28 +324,99 @@ fun SalawatScreen(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(6.dp))
-                        OutlinedButton(
-                            onClick = {
-                                ContextCompat.startForegroundService(
-                                    context,
-                                    SalawatPlaybackService.startIntent(context, "تجربة صوت الصلاة على النبي ﷺ")
-                                )
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, GoldPrimary),
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("salawat_test_sound_button")
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.size(8.dp))
-                            Text("تجربة الصوت الحقيقي الآن", color = GoldPrimary, fontWeight = FontWeight.Bold)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.VolumeOff, contentDescription = null, tint = GoldPrimary)
+                                Column {
+                                    Text("كتم التذكير أثناء القرآن أو الفيديو", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text("يبقى الإشعار الصامت ويعمل العداد بدون مقاطعة التلاوة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            Switch(
+                                checked = prefs.salawatPauseDuringMedia,
+                                onCheckedChange = onTogglePauseDuringMedia,
+                                colors = SwitchDefaults.colors(checkedTrackColor = EmeraldDeep, checkedThumbColor = GoldBright),
+                                modifier = Modifier.testTag("salawat_pause_media_switch")
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    ContextCompat.startForegroundService(
+                                        context,
+                                        SalawatPlaybackService.startIntent(context, "تجربة صوت الصلاة على النبي ﷺ")
+                                    )
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, GoldPrimary),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("salawat_test_sound_button")
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.size(6.dp))
+                                Text("تجربة الصوت", color = GoldPrimary, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching { context.startService(SalawatPlaybackService.stopIntent(context)) }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("salawat_stop_sound_button")
+                            ) {
+                                Icon(Icons.Rounded.Stop, contentDescription = "إيقاف الصوت", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.size(4.dp))
+                                Text("إيقاف")
+                            }
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                     }
                 }
+            }
+
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        RealHumanAudioBadge()
+                        SalawatVoicePickerSection(
+                            selectedVoiceId = prefs.selectedSalawatVoiceId,
+                            onSelectVoice = onSelectVoice
+                        )
+                    }
+                }
+            }
+
+            item {
+                AlarmPermissionsGuideCard(
+                    title = "ضمان عمل التذكير بالخلفية"
+                )
             }
 
             item { Spacer(modifier = Modifier.height(16.dp)) }

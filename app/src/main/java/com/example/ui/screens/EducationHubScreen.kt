@@ -750,6 +750,7 @@ private fun AdaptiveVideoPlayerCard(
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 isPlayingNow = isPlaying
+                com.example.audio.VideoPlaybackTracker.isPlaying = isPlaying
                 if (isPlaying) {
                     PlaybackSharedState.requestPauseForAdhan()
                 }
@@ -769,6 +770,7 @@ private fun AdaptiveVideoPlayerCard(
         }
         exoPlayer.addListener(listener)
         onDispose {
+            com.example.audio.VideoPlaybackTracker.isPlaying = false
             exoPlayer.removeListener(listener)
             AudioVolumeHelper.releaseEnhancer(enhancerHolder[0])
             enhancerHolder[0] = null
