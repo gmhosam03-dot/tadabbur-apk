@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -235,13 +236,18 @@ fun HomeScreen(
                             }
                         }
 
-                        // Centered gold calligraphic app title
+                        // Centered gold book & crescent icon beside golden Arabic app title
                         Row(
                             modifier = Modifier.align(Alignment.Center),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            IslamicEightPointStar(size = 20.dp, color = GoldBright, filled = true, strokeWidth = 2f)
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_tadabbor_logo),
+                                contentDescription = "شعار تدبر",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(34.dp)
+                            )
                             Text(
                                 text = "تدبر",
                                 fontFamily = AmiriFontFamily,
@@ -249,7 +255,6 @@ fun HomeScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = GoldBright
                             )
-                            IslamicEightPointStar(size = 20.dp, color = GoldBright, filled = true, strokeWidth = 2f)
                         }
 
                         // End-aligned Settings button

@@ -528,35 +528,45 @@ class QuranRepository(
         azkarProgressDao.resetCategory(todayKey(), "$prefix%")
     }
 
+    private val counterMutex = Mutex()
+
     // Daily Salawat & Tasbeeh counters
     fun observeTodayCounters(): Flow<DailyCounterEntity?> =
         dailyCounterDao.observeForDate(todayKey())
 
-    suspend fun incrementSalawat(): Int {
-        val key = todayKey()
-        val current = dailyCounterDao.getForDate(key) ?: DailyCounterEntity(key)
-        val updated = current.copy(salawatCount = current.salawatCount + 1)
-        dailyCounterDao.upsert(updated)
-        return updated.salawatCount
+    suspend fun incrementSalawat(): Int = withContext(Dispatchers.IO) {
+        counterMutex.withLock {
+            val key = todayKey()
+            val current = dailyCounterDao.getForDate(key) ?: DailyCounterEntity(key)
+            val updated = current.copy(salawatCount = current.salawatCount + 1)
+            dailyCounterDao.upsert(updated)
+            updated.salawatCount
+        }
     }
 
-    suspend fun resetSalawatToday() {
-        val key = todayKey()
-        val current = dailyCounterDao.getForDate(key) ?: DailyCounterEntity(key)
-        dailyCounterDao.upsert(current.copy(salawatCount = 0))
+    suspend fun resetSalawatToday() = withContext(Dispatchers.IO) {
+        counterMutex.withLock {
+            val key = todayKey()
+            val current = dailyCounterDao.getForDate(key) ?: DailyCounterEntity(key)
+            dailyCounterDao.upsert(current.copy(salawatCount = 0))
+        }
     }
 
-    suspend fun incrementTasbeeh(): Int {
-        val key = todayKey()
-        val current = dailyCounterDao.getForDate(key) ?: DailyCounterEntity(key)
-        val updated = current.copy(tasbeehCount = current.tasbeehCount + 1)
-        dailyCounterDao.upsert(updated)
-        return updated.tasbeehCount
+    suspend fun incrementTasbeeh(): Int = withContext(Dispatchers.IO) {
+        counterMutex.withLock {
+            val key = todayKey()
+            val current = dailyCounterDao.getForDate(key) ?: DailyCounterEntity(key)
+            val updated = current.copy(tasbeehCount = current.tasbeehCount + 1)
+            dailyCounterDao.upsert(updated)
+            updated.tasbeehCount
+        }
     }
 
-    suspend fun resetTasbeehToday() {
-        val key = todayKey()
-        val current = dailyCounterDao.getForDate(key) ?: DailyCounterEntity(key)
-        dailyCounterDao.upsert(current.copy(tasbeehCount = 0))
+    suspend fun resetTasbeehToday() = withContext(Dispatchers.IO) {
+        counterMutex.withLock {
+            val key = todayKey()
+            val current = dailyCounterDao.getForDate(key) ?: DailyCounterEntity(key)
+            dailyCounterDao.upsert(current.copy(tasbeehCount = 0))
+        }
     }
 }

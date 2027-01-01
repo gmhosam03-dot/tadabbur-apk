@@ -273,6 +273,20 @@ object PrayerTimeCalculator {
         return "${ArabicNormalizer.toArabicDigits("$hour12:$minStr")} $period"
     }
 
+    fun formatTime12En(millis: Long, timeZone: TimeZone = TimeZone.getDefault()): String {
+        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = millis }
+        val hour24 = cal.get(Calendar.HOUR_OF_DAY)
+        val minute = cal.get(Calendar.MINUTE)
+        val period = if (hour24 < 12) "AM" else "PM"
+        val hour12 = when {
+            hour24 == 0 -> 12
+            hour24 > 12 -> hour24 - 12
+            else -> hour24
+        }
+        val minStr = minute.toString().padStart(2, '0')
+        return "$hour12:$minStr $period"
+    }
+
     fun formatCountdownAr(remainingMillis: Long): String {
         val safe = remainingMillis.coerceAtLeast(0L) / 1000L
         val hours = safe / 3600
@@ -280,6 +294,14 @@ object PrayerTimeCalculator {
         val seconds = safe % 60
         val raw = "%02d:%02d:%02d".format(hours, minutes, seconds)
         return ArabicNormalizer.toArabicDigits(raw)
+    }
+
+    fun formatCountdownEn(remainingMillis: Long): String {
+        val safe = remainingMillis.coerceAtLeast(0L) / 1000L
+        val hours = safe / 3600
+        val minutes = (safe % 3600) / 60
+        val seconds = safe % 60
+        return "%02d:%02d:%02d".format(hours, minutes, seconds)
     }
 
     private fun julianDate(year: Int, month: Int, day: Int): Double {

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:translateY="-6">
+        <!-- Crescent moon above open book -->
+        <path
+            android:fillColor="#E2C15A"
+            android:pathData="M40.40,29.93 A14.20,14.20 0 1,0 67.60,29.93 A13.80,13.80 0 0,1 40.40,29.93 Z" />
+
+        <!-- Open book left page -->
+        <path
+            android:fillColor="#E2C15A"
+            android:pathData="M51.8,59.2 C44.2,52.0 32.2,49.4 21.2,50.0 C20.1,50.1 19.3,50.9 19.3,52.0 L19.3,73.2 C19.3,74.2 20.1,75.0 21.1,75.0 C31.8,74.5 43.0,76.8 51.8,83.4 Z" />
+
+        <!-- Open book right page -->
+        <path
+            android:fillColor="#E2C15A"
+            android:pathData="M56.2,59.2 C63.8,52.0 75.8,49.4 86.8,50.0 C87.9,50.1 88.7,50.9 88.7,52.0 L88.7,73.2 C88.7,74.2 87.9,75.0 86.9,75.0 C76.2,74.5 65.0,76.8 56.2,83.4 Z" />
+
+        <!-- Outer hardcover binding -->
+        <path
+            android:fillColor="#C9A227"
+            android:pathData="M15.8,55.2 C14.6,55.2 13.7,56.1 13.7,57.3 L13.7,78.6 C13.7,79.9 14.7,80.9 16.0,80.8 C29.0,80.0 41.0,82.0 51.2,89.4 C52.9,90.6 55.1,90.6 56.8,89.4 C67.0,82.0 79.0,80.0 92.0,80.8 C93.3,80.9 94.3,79.9 94.3,78.6 L94.3,57.3 C94.3,56.1 93.4,55.2 92.2,55.2 C91.2,55.2 90.9,55.9 90.9,56.7 L90.9,77.2 C78.2,76.6 66.2,78.8 55.9,86.1 C54.8,86.9 53.2,86.9 52.1,86.1 C41.8,78.8 29.8,76.6 17.1,77.2 L17.1,56.7 C17.1,55.9 16.8,55.2 15.8,55.2 Z" />
+    </group>
+</vector>

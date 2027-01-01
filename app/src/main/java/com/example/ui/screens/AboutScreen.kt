@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -107,14 +108,21 @@ fun AboutScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.tadabbor_icon_solid),
-                        contentDescription = "أيقونة تطبيق تدبر",
-                        contentScale = ContentScale.Crop,
+                    Box(
                         modifier = Modifier
-                            .size(86.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                    )
+                            .size(92.dp)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(EmeraldDeep)
+                            .border(1.2.dp, GoldPrimary.copy(alpha = 0.65f), RoundedCornerShape(24.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_tadabbor_logo),
+                            contentDescription = "أيقونة تطبيق تدبر",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(68.dp)
+                        )
+                    }
                     Text("تدبر", fontFamily = AmiriFontFamily, fontSize = 46.sp, fontWeight = FontWeight.Bold, color = GoldBright)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

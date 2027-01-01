@@ -581,4 +581,59 @@ class TadabborVerificationTest {
         }
         assertEquals(listOf(0, 5, 10, 20, 30, 60), com.example.audio.AudioVoicesCatalog.SALAWAT_INTERVAL_OPTIONS.map { it.first })
     }
+
+    @Test
+    fun nextPrayerNameTimeAndCountdown_staySyncedAcrossAllPrayers() {
+        val tz = TimeZone.getTimeZone("Asia/Riyadh")
+        val makkah = CitiesData.saudiCities.first { it.nameAr == "مكة المكرمة" }
+        val baseSchedule = PrayerTimeCalculator.calculateSchedule(
+            latitude = makkah.latitude,
+            longitude = makkah.longitude,
+            method = makkah.defaultMethod,
+            timeZone = tz,
+            nowMillis = Calendar.getInstance(tz).apply {
+                set(2027, Calendar.JANUARY, 1, 0, 10, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+        )
+        val prayers = baseSchedule.prayers
+        val obligatoryIds = listOf("fajr", "dhuhr", "asr", "maghrib", "isha")
+
+        // Test 1 minute before every obligatory prayer -> nextPrayer must match the exact row in schedule.prayers
+        for (id in obligatoryIds) {
+            val expectedRow = prayers.first { it.id == id }
+            val probeNow = expectedRow.timeMillis - 60_000L
+            val schedule = PrayerTimeCalculator.calculateSchedule(
+                latitude = makkah.latitude,
+                longitude = makkah.longitude,
+                method = makkah.defaultMethod,
+                timeZone = tz,
+                nowMillis = probeNow
+            )
+            val highlighted = schedule.prayers.first { it.isNext }
+            assertEquals(id, highlighted.id)
+            assertEquals(highlighted.id, schedule.nextPrayer.id)
+            assertEquals(highlighted.nameAr, schedule.nextPrayer.nameAr)
+            assertEquals(highlighted.timeMillis, schedule.nextPrayer.timeMillis)
+            assertEquals(
+                PrayerTimeCalculator.formatTime12En(highlighted.timeMillis, tz),
+                PrayerTimeCalculator.formatTime12En(schedule.nextPrayer.timeMillis, tz)
+            )
+            assertEquals("00:01:00", PrayerTimeCalculator.formatCountdownEn(schedule.nextPrayer.timeMillis - probeNow))
+        }
+
+        // Test 5 minutes after Isha -> rolls over cleanly to tomorrow's Fajr
+        val afterIsha = prayers.first { it.id == "isha" }.timeMillis + 300_000L
+        val overnight = PrayerTimeCalculator.calculateSchedule(
+            latitude = makkah.latitude,
+            longitude = makkah.longitude,
+            method = makkah.defaultMethod,
+            timeZone = tz,
+            nowMillis = afterIsha
+        )
+        assertEquals("fajr", overnight.nextPrayer.id)
+        assertEquals("الفجر", overnight.nextPrayer.nameAr)
+        assertTrue(overnight.nextPrayer.timeMillis > afterIsha)
+        assertTrue(overnight.prayers.none { it.isNext })
+    }
 }

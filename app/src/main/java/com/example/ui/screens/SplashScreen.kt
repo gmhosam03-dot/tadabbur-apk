@@ -18,9 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.Image
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,12 +31,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.components.IslamicEightPointStar
+import com.example.R
 import com.example.ui.components.OrnateGoldCornerOverlay
 import com.example.ui.components.OrnamentalDivider
 import com.example.ui.theme.AmiriFontFamily
@@ -128,25 +128,19 @@ fun SplashScreen(onFinished: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            // Simple calm gold logo emblem
+            // Clean golden open book & crescent brand mark on dark emerald
             Box(
                 modifier = Modifier
-                    .size(112.dp)
-                    .background(GoldGlowFill, CircleShape)
+                    .size(116.dp)
+                    .background(EmeraldDeep, CircleShape)
                     .border(1.4.dp, GoldPrimary.copy(alpha = 0.72f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                IslamicEightPointStar(
-                    size = 92.dp,
-                    color = GoldBright.copy(alpha = 0.85f),
-                    filled = true,
-                    strokeWidth = 2.2f
-                )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                Image(
+                    painter = painterResource(id = R.drawable.ic_tadabbor_logo),
                     contentDescription = "شعار تدبر",
-                    tint = GoldBright,
-                    modifier = Modifier.size(38.dp)
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(86.dp)
                 )
             }
 

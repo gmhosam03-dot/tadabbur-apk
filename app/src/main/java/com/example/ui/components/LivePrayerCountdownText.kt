@@ -26,6 +26,7 @@ fun LivePrayerCountdownText(
     color: Color,
     fontSize: TextUnit = TextUnit.Unspecified,
     fontWeight: FontWeight? = null,
+    useLatinDigits: Boolean = false,
     onReachedZero: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -33,14 +34,19 @@ fun LivePrayerCountdownText(
     val rawRemaining = targetTimeMillis - nowMillis
     val remaining = rawRemaining.coerceAtLeast(0L)
 
-    LaunchedEffect(targetTimeMillis, rawRemaining <= 0L) {
+    val expiredSecondKey = if (rawRemaining <= 0L) nowMillis / 1000L else -1L
+    LaunchedEffect(targetTimeMillis, expiredSecondKey) {
         if (rawRemaining <= 0L) {
             onReachedZero?.invoke()
         }
     }
 
     Text(
-        text = PrayerTimeCalculator.formatCountdownAr(remaining),
+        text = if (useLatinDigits) {
+            PrayerTimeCalculator.formatCountdownEn(remaining)
+        } else {
+            PrayerTimeCalculator.formatCountdownAr(remaining)
+        },
         style = style,
         color = color,
         fontSize = fontSize,
