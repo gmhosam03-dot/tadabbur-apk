@@ -19,24 +19,38 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up JDK 21 (Temurin)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
           cache: gradle
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android 37 SDK components
+      - name: Install Android SDK components & accept licenses
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platform-tools" "build-tools;37.0.0" || true
-          if ! sdkmanager "platforms;android-37.0"; then
-            sdkmanager "platforms;android-37"
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found under $SDK_DIR" >&2
+            exit 1
+          fi
+
+          echo "Using sdkmanager: $SDKMANAGER (SDK: $SDK_DIR)"
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses > /dev/null 2>&1 || true
+          set -o pipefail
+
+          "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "build-tools;37.0.0" || true
+          if ! "$SDKMANAGER" --sdk_root="$SDK_DIR" "platforms;android-37.0"; then
+            "$SDKMANAGER" --sdk_root="$SDK_DIR" "platforms;android-37" || true
           fi
 
       - name: Prepare signing keystore
@@ -49,6 +63,7 @@ jobs:
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "mode=release" >> "$GITHUB_OUTPUT"
             printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > release.keystore
+            test -s release.keystore
             echo "Using release upload keystore for Google Play AAB & APK."
           else
             echo "mode=debug" >> "$GITHUB_OUTPUT"
@@ -73,17 +88,17 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Build AAB & APK (Release when secrets exist)
+      - name: Run unit tests & build AAB + APK (Release when secrets exist)
         if: steps.keystore.outputs.mode == 'release'
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/release.keystore
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew bundleRelease assembleRelease --stacktrace --no-daemon
+        run: ./gradlew :app:testDebugUnitTest bundleRelease assembleRelease --stacktrace --no-daemon
 
-      - name: Build AAB & APK (Debug fallback)
+      - name: Run unit tests & build AAB + APK (Debug fallback)
         if: steps.keystore.outputs.mode == 'debug'
-        run: ./gradlew bundleDebug assembleDebug --stacktrace --no-daemon
+        run: ./gradlew :app:testDebugUnitTest bundleDebug assembleDebug --stacktrace --no-daemon
 
       - name: Collect AAB & APK artifacts
         run: |
@@ -100,7 +115,7 @@ jobs:
           ls -lh dist/
 
       - name: Upload AAB & APK to Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: tadabbur-store-builds
           path: |
